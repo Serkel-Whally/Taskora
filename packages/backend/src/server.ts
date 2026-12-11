@@ -80,6 +80,7 @@ const withdrawalSchema = z.object({
   recipientId: z.string().min(8).max(40),
 }).strict();
 const transferOtpSchema = z.object({ otp: z.string().regex(/^[0-9]{4,8}$/) }).strict();
+const withdrawalCancelSchema = z.object({ reason: z.string().trim().min(5).max(500) }).strict();
 const reviewSchema = z.object({
   decision: z.enum(["APPROVE", "REJECT"]),
   reason: z.string().trim().min(5).max(1000).optional(),
@@ -641,6 +642,44 @@ app.get("/api/v1/admin/withdrawals", requireSession, requireAdmin([AdminRole.SUP
     providerReference: item.providerReference, providerTransferCode: item.providerTransferCode,
     providerStatus: item.providerStatus,
   })) });
+}));
+
+app.post("/api/v1/admin/withdrawals/:id/cancel", requireSession, requireAdmin([AdminRole.SUPER_ADMIN, AdminRole.FINANCE]), asyncRoute(async (request, response) => {
+  const parsed = withdrawalCancelSchema.safeParse(request.body);
+  if (!parsed.success) return response.status(400).json({ error: "VALIDATION_ERROR", details: parsed.error.flatten() });
+  const id = Array.isArray(request.params.id) ? request.params.id[0] : request.params.id;
+  const adminId = (request as AuthRequest).auth!.adminId!;
+  const result = await prisma.$transaction(async tx => {
+    const withdrawal = await tx.withdrawalRequest.findUnique({ where: { id } });
+    if (!withdrawal) return { kind: "NOT_FOUND" as const };
+    if (withdrawal.status !== "REQUESTED" || withdrawal.providerReference) return { kind: "NOT_CANCELLABLE" as const };
+    const changed = await tx.withdrawalRequest.updateMany({
+      where: { id, status: "REQUESTED", providerReference: null },
+      data: { status: "CANCELLED", processedAt: new Date(), failureReason: parsed.data.reason },
+    });
+    if (changed.count !== 1) return { kind: "NOT_CANCELLABLE" as const };
+    const payable = await tx.ledgerAccount.findUnique({ where: { code: "WITHDRAWALS_PAYABLE_GHS" } });
+    const available = await tx.ledgerAccount.findUnique({ where: { code: `PARTICIPANT_AVAILABLE_GHS:${withdrawal.userId}` } });
+    if (!payable || !available) throw new Error("WITHDRAWAL_LEDGER_ACCOUNT_MISSING");
+    await tx.ledgerTransaction.create({ data: {
+      reference: `WDR-CANCEL-${withdrawal.id}`,
+      description: "Uninitiated withdrawal cancelled; reserved rewards returned to participant",
+      idempotencyKey: `withdrawal-cancel:${withdrawal.id}`,
+      sourceType: "WITHDRAWAL_CANCELLED", sourceId: withdrawal.id,
+      entries: { create: [
+        { accountId: payable.id, side: "DEBIT", amountPesewas: withdrawal.amountPesewas },
+        { accountId: available.id, side: "CREDIT", amountPesewas: withdrawal.amountPesewas },
+      ] },
+    }});
+    await tx.auditLog.create({ data: {
+      adminId, action: "WITHDRAWAL_CANCELLED", entityType: "WithdrawalRequest", entityId: id,
+      metadata: { reason: parsed.data.reason, amountPesewas: withdrawal.amountPesewas.toString() },
+    }});
+    return { kind: "CANCELLED" as const };
+  });
+  if (result.kind === "NOT_FOUND") return response.status(404).json({ error: "WITHDRAWAL_NOT_FOUND" });
+  if (result.kind === "NOT_CANCELLABLE") return response.status(409).json({ error: "WITHDRAWAL_NOT_CANCELLABLE", message: "Only requests that have not been submitted to Paystack can be cancelled." });
+  response.json({ message: "Withdrawal cancelled and reserved funds returned to the participant's available wallet balance." });
 }));
 
 app.post("/api/v1/admin/withdrawals/:id/finalize", requireSession, requireAdmin([AdminRole.SUPER_ADMIN, AdminRole.FINANCE]), asyncRoute(async (request, response) => {
