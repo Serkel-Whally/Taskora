@@ -77,7 +77,7 @@ export default function MyTasksPage() {
               <p style={{ color: "#7b857d", fontSize: 12 }}>Text responses only in this release. File and screenshot uploads are not enabled.</p>
               <button disabled={busy === item.id} onClick={() => void submit(item.id)} style={{ border: 0, borderRadius: 10, padding: "12px 18px", background: "#202a24", color: "white", fontWeight: 700, cursor: "pointer" }}>{busy === item.id ? "Submitting…" : "Submit for review"}</button>
             </div> : <div style={{ marginTop: 16, paddingTop: 14, borderTop: "1px solid #edf0eb", color: "#68736b", fontSize: 13 }}>
-              {status === "APPROVED" ? "Approved. Reward settlement is not yet enabled, so this is not a wallet credit." : status === "REJECTED" ? `Not approved: ${item.submission?.rejectionReason ?? "Please contact support for details."}` : status === "PAID" ? "Marked as paid." : "Your work is with the Taskora review team."}
+              {status === "APPROVED" ? "Approved. Your reward has been credited to your available Taskora wallet balance." : status === "REJECTED" ? `Not approved: ${item.submission?.rejectionReason ?? "Please contact support for details."}` : status === "PAID" ? "Marked as paid." : "Your work is with the Taskora review team."}
             </div>}
           </article>;
         })}
