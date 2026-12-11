@@ -106,6 +106,7 @@ model Campaign {
   budgetPesewas  BigInt
   fundedPesewas  BigInt   @default(0)
   reservedPesewas BigInt  @default(0)
+  spentPesewas    BigInt   @default(0)
   startsAt       DateTime?
   endsAt         DateTime?
   createdAt      DateTime @default(now())
@@ -134,6 +135,7 @@ model Task {
   maxParticipants     Int
   publishedCount      Int          @default(0)
   reservedBudgetPesewas BigInt     @default(0)
+  rewardedPesewas       BigInt     @default(0)
   status              TaskStatus   @default(DRAFT)
   eligibility         Json?
   submissionSchema    Json
