@@ -55,7 +55,8 @@ Admin decisions are persisted in the submission, review history, and audit log. 
 | POST | `/payout-recipients` | Participant session | Register a Ghana mobile-money recipient through Paystack |
 | POST | `/withdrawals` | Participant session | Reserve available funds and request a withdrawal; requires an `Idempotency-Key` header |
 | GET | `/admin/withdrawals` | Super admin, finance | List requests and masked recipient details |
-| POST | `/admin/withdrawals/:id/initiate` | Super admin, finance | Submit a reserved request to Paystack |
+| POST | `/admin/withdrawals/:id/initiate` | Super admin, finance | Submit a reserved request to Paystack or reconcile the same stable transfer reference after an uncertain response |
+| POST | `/admin/withdrawals/:id/finalize` | Super admin, finance | Submit the business transfer OTP when Paystack requires it |
 | POST | `/webhooks/paystack` | Paystack signed webhook | Verify transfer events and reconcile final payout state |
 
 The ledger uses integer pesewas and balanced debit/credit entries. Campaign funding and approved task rewards are recorded against campaign-funds liabilities. Wallet balances are calculated from the full ledger, not a mutable balance field.
@@ -74,7 +75,7 @@ Configure these backend-only environment variables:
 
 The participant withdrawal request reserves funds in the ledger. Finance must explicitly initiate the payout. Taskora records the provider reference before calling Paystack so retries reuse the same reference; an uncertain response is not treated as a failure or as a completed payout. The withdrawal remains processing until a valid Paystack webhook confirms the outcome.
 
-The webhook verifies the current timestamped `Paystack-Signature` header against the raw request body (300-second timestamp window), with legacy `X-Paystack-Signature` support while Paystack still sends it. `transfer.success` debits withdrawals payable and credits the bank-settlement asset account. `transfer.failed` reverses the reservation back to participant available rewards. `transfer.reversed` after a successful payout restores the participant's available reward balance. Each event is idempotently recorded and amount/currency/reference are checked before settlement.
+The webhook verifies the current timestamped `Paystack-Signature` header against the raw request body (300-second timestamp window), with legacy `X-Paystack-Signature` support while Paystack still sends it. `transfer.success` debits withdrawals payable and credits the Paystack disbursement-balance asset account. `transfer.failed` reverses the reservation back to participant available rewards. `transfer.reversed` restores the participant's available reward balance, including if the reversal webhook arrives before the success webhook. Paystack may require a business-owner OTP; Finance can submit that code through the admin action, and the OTP is never stored. Each event is idempotently recorded and amount/currency/reference are checked before settlement.
 
 **Important launch conditions:** Paystack must activate Ghana transfers for Taskora's business account; the account must have a funded Paystack balance and required transfer approval/OTP settings must be completed. Use test credentials and test transfers first. Do not configure live credentials or enable participant withdrawals until webhook delivery, test settlement, failed transfer reversal, and reconciliation have been verified. Provider approval, limits, fees and business eligibility must be confirmed directly with Paystack.
 
@@ -88,4 +89,4 @@ The webhook verifies the current timestamped `Paystack-Signature` header against
 
 ## Not implemented yet
 
-Production Paystack account activation, end-to-end test/live payout verification, periodic balance reconciliation and finance exception handling, password reset, verification-email resend, MFA, secure file uploads, participant appeal/reopen workflow, and comprehensive automated tests remain outstanding. A webhook-driven payout implementation is present, but no real transfer has been tested from this repository.
+Production Paystack account activation, end-to-end test/live payout verification, periodic Paystack disbursement-balance reconciliation and finance exception handling, password reset, verification-email resend, MFA, secure file uploads, participant appeal/reopen workflow, and comprehensive automated tests remain outstanding. A webhook-driven payout implementation is present, but no real transfer has been tested from this repository.
