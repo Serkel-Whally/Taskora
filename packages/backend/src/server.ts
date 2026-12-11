@@ -79,6 +79,7 @@ const withdrawalSchema = z.object({
   amountPesewas: z.number().int().min(1000).max(100000000),
   recipientId: z.string().min(8).max(40),
 }).strict();
+const transferOtpSchema = z.object({ otp: z.string().regex(/^[0-9]{4,8}$/) }).strict();
 const reviewSchema = z.object({
   decision: z.enum(["APPROVE", "REJECT"]),
   reason: z.string().trim().min(5).max(1000).optional(),
@@ -640,6 +641,34 @@ app.get("/api/v1/admin/withdrawals", requireSession, requireAdmin([AdminRole.SUP
     providerReference: item.providerReference, providerTransferCode: item.providerTransferCode,
     providerStatus: item.providerStatus,
   })) });
+}));
+
+app.post("/api/v1/admin/withdrawals/:id/finalize", requireSession, requireAdmin([AdminRole.SUPER_ADMIN, AdminRole.FINANCE]), asyncRoute(async (request, response) => {
+  const secret = process.env.PAYSTACK_SECRET_KEY;
+  if (!secret) return response.status(503).json({ error: "PAYSTACK_NOT_CONFIGURED" });
+  const parsed = transferOtpSchema.safeParse(request.body);
+  if (!parsed.success) return response.status(400).json({ error: "VALIDATION_ERROR", details: parsed.error.flatten() });
+  const id = Array.isArray(request.params.id) ? request.params.id[0] : request.params.id;
+  const withdrawal = await prisma.withdrawalRequest.findUnique({ where: { id } });
+  if (!withdrawal || withdrawal.status !== "PROCESSING" || !withdrawal.providerTransferCode) return response.status(409).json({ error: "TRANSFER_NOT_AWAITING_OTP" });
+  if ((withdrawal.providerStatus ?? "").toLowerCase() !== "otp") return response.status(409).json({ error: "TRANSFER_DOES_NOT_REQUIRE_OTP", providerStatus: withdrawal.providerStatus });
+  const providerResponse = await fetch("https://api.paystack.co/transfer/finalize_transfer", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ transfer_code: withdrawal.providerTransferCode, otp: parsed.data.otp }),
+    signal: AbortSignal.timeout(15000),
+  });
+  const providerResult = await providerResponse.json() as { status?: boolean; message?: string; data?: { status?: string } };
+  if (!providerResponse.ok || !providerResult.status) return response.status(502).json({ error: "TRANSFER_OTP_FINALIZATION_FAILED", message: "Paystack did not accept the OTP. Check the code and try again." });
+  await prisma.$transaction([
+    prisma.withdrawalRequest.update({ where: { id }, data: { providerStatus: providerResult.data?.status ?? "PENDING" } }),
+    prisma.auditLog.create({ data: {
+      adminId: (request as AuthRequest).auth!.adminId!, action: "WITHDRAWAL_PAYOUT_OTP_FINALIZED",
+      entityType: "WithdrawalRequest", entityId: id,
+      metadata: { provider: "PAYSTACK", providerStatus: providerResult.data?.status ?? "PENDING" },
+    }}),
+  ]);
+  response.json({ message: "Paystack accepted the transfer approval. Final payout status still depends on the signed webhook.", providerStatus: providerResult.data?.status ?? "PENDING" });
 }));
 
 app.get("/api/v1/my/withdrawals", requireSession, asyncRoute(async (request, response) => {
