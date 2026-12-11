@@ -642,6 +642,59 @@ app.get("/api/v1/admin/withdrawals", requireSession, requireAdmin([AdminRole.SUP
   })) });
 }));
 
+app.post("/api/v1/admin/withdrawals/:id/initiate", requireSession, requireAdmin([AdminRole.SUPER_ADMIN, AdminRole.FINANCE]), asyncRoute(async (request, response) => {
+  const secret = process.env.PAYSTACK_SECRET_KEY;
+  const encryptionKey = getPayoutEncryptionKey();
+  if (!secret || !encryptionKey) return response.status(503).json({ error: "PAYSTACK_NOT_CONFIGURED" });
+  const id = Array.isArray(request.params.id) ? request.params.id[0] : request.params.id;
+  const withdrawal = await prisma.withdrawalRequest.findUnique({ where: { id }, include: { payoutRecipient: true } });
+  if (!withdrawal) return response.status(404).json({ error: "WITHDRAWAL_NOT_FOUND" });
+  if (!withdrawal.payoutRecipient?.active || withdrawal.payoutRecipient.provider !== "PAYSTACK") return response.status(409).json({ error: "PAYOUT_RECIPIENT_UNAVAILABLE" });
+  if (["PAID", "FAILED", "REVERSED", "CANCELLED"].includes(withdrawal.status)) return response.status(409).json({ error: "WITHDRAWAL_ALREADY_FINAL", status: withdrawal.status });
+  if (withdrawal.providerTransferCode) return response.status(409).json({ error: "TRANSFER_ALREADY_SUBMITTED", status: withdrawal.status, providerStatus: withdrawal.providerStatus });
+  const reference = withdrawal.providerReference ?? `taskora_${withdrawal.id}`;
+  if (!withdrawal.providerReference) {
+    const claimed = await prisma.withdrawalRequest.updateMany({
+      where: { id, status: { in: ["REQUESTED", "RESERVED"] }, providerReference: null },
+      data: { status: "PROCESSING", providerReference: reference, providerStatus: "INITIATING" },
+    });
+    if (claimed.count !== 1) return response.status(409).json({ error: "WITHDRAWAL_STATE_CHANGED" });
+  }
+  const recipientCode = decryptPayoutToken(withdrawal.payoutRecipient.providerRecipientCode, encryptionKey);
+  if (withdrawal.providerReference) {
+    const verified = await fetch(`https://api.paystack.co/transfer/verify/${encodeURIComponent(reference)}`, {
+      headers: { Authorization: `Bearer ${secret}` }, signal: AbortSignal.timeout(15000),
+    });
+    if (verified.ok) {
+      const result = await verified.json() as { status?: boolean; data?: { status?: string; transfer_code?: string } };
+      if (result.status && result.data?.transfer_code) {
+        await prisma.withdrawalRequest.update({ where: { id }, data: { providerTransferCode: result.data.transfer_code, providerStatus: result.data.status ?? "PENDING" } });
+        return response.json({ message: "Existing Paystack transfer located. Final settlement is still confirmed by webhook.", status: result.data.status ?? "pending", reference });
+      }
+    }
+  }
+  const providerResponse = await fetch("https://api.paystack.co/transfer", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ source: "balance", amount: Number(withdrawal.amountPesewas), currency: "GHS", reference, recipient: recipientCode, reason: `Taskora withdrawal ${withdrawal.id}` }),
+    signal: AbortSignal.timeout(20000),
+  });
+  const providerResult = await providerResponse.json() as { status?: boolean; data?: { status?: string; transfer_code?: string } };
+  if (!providerResponse.ok || !providerResult.status || !providerResult.data?.transfer_code) {
+    await prisma.withdrawalRequest.update({ where: { id }, data: { providerStatus: "INITIATION_UNCONFIRMED" } });
+    return response.status(502).json({ error: "PAYOUT_INITIATION_UNCONFIRMED", message: "Paystack did not confirm the request. Funds remain reserved; reconcile the same reference before retrying.", reference });
+  }
+  await prisma.$transaction([
+    prisma.withdrawalRequest.update({ where: { id }, data: { providerTransferCode: providerResult.data.transfer_code, providerStatus: providerResult.data.status ?? "PENDING" } }),
+    prisma.auditLog.create({ data: {
+      adminId: (request as AuthRequest).auth!.adminId!, action: "WITHDRAWAL_PAYOUT_INITIATED",
+      entityType: "WithdrawalRequest", entityId: id,
+      metadata: { provider: "PAYSTACK", reference, transferCode: providerResult.data.transfer_code, amountPesewas: withdrawal.amountPesewas.toString() },
+    }}),
+  ]);
+  response.status(202).json({ message: "Payout submitted. The withdrawal remains processing until a verified final webhook arrives.", reference, providerStatus: providerResult.data.status ?? "PENDING" });
+}));
+
 app.post("/api/v1/withdrawals", requireSession, asyncRoute(async (request, response) => {
   const userId = (request as AuthRequest).auth!.userId;
   if (!userId) return response.status(403).json({ error: "PARTICIPANT_ACCOUNT_REQUIRED" });
@@ -822,6 +875,98 @@ app.post("/api/v1/admin/submissions/:id/review", requireSession, requireAdmin([A
     submission: { id: submissionId, status: result.status },
   });
 }));
+
+app.post("/api/v1/webhooks/paystack", async (request, response, next) => {
+  try {
+    const rawBody = request.body;
+    if (!Buffer.isBuffer(rawBody)) return response.status(400).json({ error: "RAW_WEBHOOK_BODY_REQUIRED" });
+    const modernSignature = request.header("paystack-signature");
+    const legacySignature = request.header("x-paystack-signature");
+    let valid = false;
+    if (modernSignature && process.env.PAYSTACK_WEBHOOK_SECRET) {
+      const fields = modernSignature.split(",");
+      const timestamp = fields.find(value => value.startsWith("t="))?.slice(2);
+      const signatures = fields.filter(value => value.startsWith("v1=")).map(value => value.slice(3).split(":").at(-1) ?? "");
+      const seconds = Number(timestamp);
+      if (timestamp && Number.isFinite(seconds) && Math.abs(Date.now() / 1000 - seconds) <= 300) {
+        const expected = createHmac("sha512", process.env.PAYSTACK_WEBHOOK_SECRET).update(`${timestamp}.`).update(rawBody).digest("hex");
+        valid = signatures.some(signature => {
+          if (!/^[a-f0-9]{128}$/i.test(signature)) return false;
+          const left = Buffer.from(expected, "hex"), right = Buffer.from(signature, "hex");
+          return left.length === right.length && timingSafeEqual(left, right);
+        });
+      }
+    } else if (legacySignature && process.env.PAYSTACK_SECRET_KEY && /^[a-f0-9]{128}$/i.test(legacySignature)) {
+      const expected = createHmac("sha512", process.env.PAYSTACK_SECRET_KEY).update(rawBody).digest("hex");
+      const left = Buffer.from(expected, "hex"), right = Buffer.from(legacySignature, "hex");
+      valid = left.length === right.length && timingSafeEqual(left, right);
+    }
+    if (!valid) return response.status(401).json({ error: "INVALID_PAYSTACK_SIGNATURE" });
+    const event = JSON.parse(rawBody.toString("utf8")) as { event?: string; data?: { reference?: string; transfer_code?: string; amount?: number; currency?: string; status?: string } };
+    if (!["transfer.success", "transfer.failed", "transfer.reversed"].includes(event.event ?? "")) return response.sendStatus(200);
+    const data = event.data;
+    if (!data?.reference || !data.transfer_code || !Number.isSafeInteger(data.amount) || data.currency !== "GHS") return response.status(400).json({ error: "INVALID_TRANSFER_EVENT" });
+    const withdrawal = await prisma.withdrawalRequest.findUnique({ where: { providerReference: data.reference } });
+    if (!withdrawal) return response.sendStatus(200);
+    if (BigInt(data.amount!) !== withdrawal.amountPesewas) return response.status(400).json({ error: "TRANSFER_AMOUNT_MISMATCH" });
+    if (withdrawal.providerTransferCode && withdrawal.providerTransferCode !== data.transfer_code) return response.status(400).json({ error: "TRANSFER_CODE_MISMATCH" });
+    const eventName = event.event!;
+    await prisma.$transaction(async tx => {
+      const eventReference = `PAYSTACK:${eventName}:${data.reference}`;
+      if (await tx.paymentRecord.findUnique({ where: { providerReference: eventReference } })) return;
+      const current = await tx.withdrawalRequest.findUnique({ where: { id: withdrawal.id } });
+      if (!current) return;
+      const payable = await tx.ledgerAccount.findUnique({ where: { code: "WITHDRAWALS_PAYABLE_GHS" } });
+      if (!payable) throw new Error("WITHDRAWALS_PAYABLE_ACCOUNT_MISSING");
+      const available = await tx.ledgerAccount.findUnique({ where: { code: `PARTICIPANT_AVAILABLE_GHS:${withdrawal.userId}` } });
+      const bank = await tx.ledgerAccount.upsert({
+        where: { code: "TASKORA_BANK_SETTLEMENT_GHS" },
+        create: { code: "TASKORA_BANK_SETTLEMENT_GHS", name: "Verified bank settlements", type: "ASSET", currency: "GHS" },
+        update: {},
+      });
+      if (eventName === "transfer.success" && current.status === "PROCESSING") {
+        await tx.ledgerTransaction.create({ data: {
+          reference: `PAYOUT-SUCCESS-${withdrawal.id}`, description: "Paystack confirmed participant payout",
+          idempotencyKey: `paystack-transfer-success:${withdrawal.id}`, sourceType: "WITHDRAWAL_PAYOUT", sourceId: withdrawal.id,
+          entries: { create: [
+            { accountId: payable.id, side: "DEBIT", amountPesewas: withdrawal.amountPesewas },
+            { accountId: bank.id, side: "CREDIT", amountPesewas: withdrawal.amountPesewas },
+          ] },
+        }});
+        await tx.withdrawalRequest.update({ where: { id: withdrawal.id }, data: { status: "PAID", providerStatus: "SUCCESS", providerTransferCode: data.transfer_code, processedAt: new Date() } });
+      } else if (eventName === "transfer.failed" && current.status === "PROCESSING") {
+        if (!available) throw new Error("PARTICIPANT_AVAILABLE_ACCOUNT_MISSING");
+        await tx.ledgerTransaction.create({ data: {
+          reference: `PAYOUT-FAILED-${withdrawal.id}`, description: "Failed Paystack payout returned to participant available rewards",
+          idempotencyKey: `paystack-transfer-failed:${withdrawal.id}`, sourceType: "WITHDRAWAL_PAYOUT_REVERSAL", sourceId: withdrawal.id,
+          entries: { create: [
+            { accountId: payable.id, side: "DEBIT", amountPesewas: withdrawal.amountPesewas },
+            { accountId: available.id, side: "CREDIT", amountPesewas: withdrawal.amountPesewas },
+          ] },
+        }});
+        await tx.withdrawalRequest.update({ where: { id: withdrawal.id }, data: { status: "FAILED", providerStatus: "FAILED", providerTransferCode: data.transfer_code, processedAt: new Date() } });
+      } else if (eventName === "transfer.reversed" && current.status === "PAID") {
+        if (!available) throw new Error("PARTICIPANT_AVAILABLE_ACCOUNT_MISSING");
+        await tx.ledgerTransaction.create({ data: {
+          reference: `PAYOUT-REVERSED-${withdrawal.id}`, description: "Reversed Paystack payout returned to participant available rewards",
+          idempotencyKey: `paystack-transfer-reversed:${withdrawal.id}`, sourceType: "WITHDRAWAL_PAYOUT_REVERSAL", sourceId: withdrawal.id,
+          entries: { create: [
+            { accountId: bank.id, side: "DEBIT", amountPesewas: withdrawal.amountPesewas },
+            { accountId: available.id, side: "CREDIT", amountPesewas: withdrawal.amountPesewas },
+          ] },
+        }});
+        await tx.withdrawalRequest.update({ where: { id: withdrawal.id }, data: { status: "REVERSED", providerStatus: "REVERSED", processedAt: new Date() } });
+      }
+      await tx.paymentRecord.create({ data: {
+        provider: "PAYSTACK", providerReference: eventReference, eventType: eventName,
+        amountPesewas: BigInt(data.amount!), currency: "GHS", verified: true,
+        payload: { reference: data.reference, transferCode: data.transfer_code, status: data.status ?? eventName },
+        processedAt: new Date(),
+      }});
+    });
+    return response.sendStatus(200);
+  } catch (error) { return next(error); }
+});
 
 app.use((_request, response) => response.status(404).json({ error: "NOT_FOUND", message: "The requested API route does not exist." }));
 app.use((error: unknown, _request: Request, response: Response, _next: NextFunction) => {
