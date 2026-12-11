@@ -16,7 +16,8 @@ export default function LoginPage() {
       const response=await fetch(`${api}/api/v1/auth/login`,{method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},body:JSON.stringify({email,password})});
       const result=await response.json();
       if(!response.ok) throw new Error(result.message ?? "Unable to sign in.");
-      router.replace("/");
+      const next = new URLSearchParams(window.location.search).get("next");
+      router.replace(next && next.startsWith("/") && !next.startsWith("//") ? next : "/");
     } catch(reason) { setError(reason instanceof Error?reason.message:"Unable to sign in."); }
     finally { setBusy(false); }
   }
