@@ -1,26 +1,37 @@
 # Taskora delivery status
 
-## Milestone 1 — participant experience and repository foundation
-- [x] npm workspace monorepo foundation
-- [x] Participant-facing responsive Next.js marketplace preview
-- [x] Search, category filtering, saved task state, task detail preview
-- [x] Product, architecture, and security documentation
+## Milestone 1 — participant marketplace foundation
+- [x] npm workspace monorepo and separate participant/admin Next.js apps
+- [x] Responsive participant marketplace preview with search, category filters and task details
+- [x] Product, architecture, security and API documentation
 
-## Milestone 2 — operations and backend foundations
-- [x] Separate admin Next.js application preview
-- [x] Admin navigation, task list, sample metrics, draft creation interaction
-- [x] Express API health endpoint and secure HTTP defaults
-- [x] PostgreSQL Prisma schema foundation
-- [x] Shared validation contracts for task drafts and withdrawal requests
-- [ ] Production authentication and admin RBAC
-- [ ] Database migrations and persistent repository operations
-- [ ] Campaign funding verification and publication guards
-- [ ] Submission review and audit-log service
-- [ ] Double-entry ledger posting and reconciliation
-- [ ] Payment provider integration and signed webhooks
+## Milestone 2 — identity, task operations and reward accounting
+- [x] Express API with secure HTTP defaults and health endpoint
+- [x] Participant registration, login, email verification and secure cookie sessions
+- [x] Admin authentication and server-side role enforcement
+- [x] PostgreSQL Prisma schema for users, campaigns, tasks, submissions, ledger and withdrawals
+- [x] Campaign funding records and funded task publication guard
+- [x] Participant task claiming, submission and task history APIs
+- [x] Admin submission review with audit records
+- [x] Integer-pesewa double-entry ledger and reward crediting after approval
+- [x] Participant wallet balance and transaction history
+- [x] Withdrawal reservation, idempotency and cancellation before provider submission
 
-## Verification
-The UI and API source files have been committed to GitHub. A successful local install, typecheck, Prisma validation, and production build have not yet been run in this environment. Dashboard numbers and tasks are illustrative demo content, not live platform data. Do not use the preview to create real campaigns, approve rewards, or issue payouts.
+## Milestone 3 — Ghana mobile-money payout integration
+- [x] Paystack Ghana mobile-money recipient registration (MTN, AirtelTigo and Telecel)
+- [x] Encrypted provider recipient codes; raw recipient phone numbers are not stored by Taskora
+- [x] Finance-initiated Paystack transfer submission with stable references
+- [x] Paystack OTP finalization workflow
+- [x] Timestamped webhook signature verification and legacy signature compatibility
+- [x] Idempotent success, failure and reversal ledger handling
+- [x] Participant withdrawal history and Finance payout queue
 
-## Launch blockers
-Production auth, role enforcement, secure secrets, persistent database operations, ledger invariants, funded campaign controls, provider-confirmed payouts, privacy/consent flows, legal review, monitoring, backups, and automated tests are required before public launch.
+## Verification and current limitations
+- GitHub Actions has verified typechecking, application/API builds and Prisma schema validation for earlier payout implementation commits. The newest cancellation, webhook reversal and provider failure-reason updates are still awaiting their latest CI result.
+- No live Taskora deployment, production database migration, Paystack account activation, real payout, webhook delivery or end-to-end settlement has been verified.
+- The repository does not yet contain a reviewed Prisma migration history. Apply schema changes carefully to the target database before deploying the updated API.
+- Some admin sections, overview metrics and task creation preview remain sample/demo UI and are not fully wired to live API data.
+- Automated integration tests, periodic provider-balance reconciliation, secure file uploads, password reset, MFA, participant appeals and support workflows remain outstanding.
+
+## Production launch blockers
+Configure and test backend secrets, verify the Paystack business account is enabled for Ghana transfers, complete a full test-mode payout including success/failure/reversal webhooks, reconcile provider balances, apply reviewed database migrations, deploy and monitor all services, and complete Ghana legal, tax, privacy and operational readiness reviews. Do not use live payouts until those checks are complete.
