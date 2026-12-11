@@ -1,0 +1,58 @@
+"use client";
+
+import { useState } from "react";
+
+const initialTasks = [
+  { id: "TSK-1042", name: "Mobile app usability feedback", type: "App testing", reward: "GH₵18", submissions: 18, status: "Published" },
+  { id: "TSK-1041", name: "Shopping habits research", type: "Survey", reward: "GH₵8", submissions: 52, status: "Published" },
+  { id: "TSK-1040", name: "Website checkout review", type: "Website testing", reward: "GH₵25", submissions: 9, status: "Under review" },
+  { id: "TSK-1039", name: "Local product categorisation", type: "Data task", reward: "GH₵12", submissions: 31, status: "Draft" }
+];
+
+export default function AdminHome() {
+  const [active, setActive] = useState("Overview");
+  const [tasks, setTasks] = useState(initialTasks);
+  const [showCreate, setShowCreate] = useState(false);
+  const [taskName, setTaskName] = useState("");
+  const [taskType, setTaskType] = useState("Survey");
+  const [reward, setReward] = useState("10");
+  const [notice, setNotice] = useState("");
+
+  function createDraft(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!taskName.trim() || Number(reward) <= 0) return;
+    setTasks(current => [{ id: `DRAFT-${Date.now().toString().slice(-4)}`, name: taskName.trim(), type: taskType, reward: `GH₵${Number(reward).toFixed(2)}`, submissions: 0, status: "Draft" }, ...current]);
+    setTaskName("");
+    setReward("10");
+    setShowCreate(false);
+    setNotice("Draft added to this preview. It has not been published or funded.");
+  }
+
+  const nav = ["Overview", "Tasks & campaigns", "Submissions", "Participants", "Wallet & payouts", "Reports", "Settings"];
+  return <div className="admin-shell">
+    <aside className="sidebar">
+      <a className="admin-brand" href="#"><span className="brand-mark">t</span><span>taskora<span>.</span><small>CONTROL ROOM</small></span></a>
+      <div className="workspace"><span className="workspace-avatar">T</span><span><b>Taskora Ghana</b><small>Operations workspace</small></span><span className="chevron">⌄</span></div>
+      <p className="nav-label">WORKSPACE</p>
+      <nav>{nav.map((item, index) => <button key={item} className={active === item ? "side-link active" : "side-link"} onClick={() => setActive(item)}><span className="side-icon">{["◫", "▤", "◷", "♙", "₵", "▥", "⚙"][index]}</span>{item}{item === "Submissions" && <i>12</i>}</button>)}</nav>
+      <div className="sidebar-bottom"><div className="help-card"><span>Need a hand?</span><p>Visit the operations guide for help with Taskora.</p><button onClick={() => setNotice("The operations guide will be connected in a later milestone.")}>Open help centre ↗</button></div><div className="admin-user"><span className="user-avatar">SA</span><span><b>Sample Admin</b><small>Preview account</small></span><span className="chevron">···</span></div></div>
+    </aside>
+    <main className="admin-main">
+      <header className="admin-header"><div><span className="breadcrumb">Workspace</span><span className="breadcrumb-sep">/</span><b>{active}</b></div><div className="header-actions"><span className="environment-pill"><i /> DEMO ENVIRONMENT</span><button className="icon-button" aria-label="Notifications" onClick={() => setNotice("No live notifications are connected in this preview.")}>♧</button><span className="header-avatar">SA</span></div></header>
+      <div className="page-content">
+        {active === "Overview" || active === "Tasks & campaigns" ? <>
+          <div className="page-title-row"><div><p className="eyebrow">MONDAY, DECEMBER 14, 2026</p><h1>{active === "Overview" ? "Good morning, team." : "Tasks & campaigns"}</h1><p className="subtitle">{active === "Overview" ? "Here's what's happening across your Taskora workspace." : "Create, organise and monitor participant opportunities."}</p></div><button className="primary-button" onClick={() => setShowCreate(true)}>＋ Create a task</button></div>
+          {active === "Overview" && <div className="metric-grid"><Metric label="Total participants" value="1,284" change="+12.8%" note="vs. last month" icon="♙" /><Metric label="Active tasks" value={String(tasks.filter(t => t.status === "Published").length).padStart(2,"0")} change="Live preview" note="currently published" icon="▤" /><Metric label="Pending reviews" value="12" change="Needs attention" note="submissions awaiting review" icon="◷" /><Metric label="Campaign budget" value="GH₵8,450" change="Demo figures" note="allocated across campaigns" icon="₵" /></div>}
+          <section className="panel task-panel"><div className="panel-heading"><div><h2>{active === "Overview" ? "Task activity" : "All tasks"}</h2><p>Keep an eye on the opportunities running on your platform.</p></div><button className="subtle-button" onClick={() => setActive("Tasks & campaigns")}>View all tasks ↗</button></div><div className="table-wrap"><table><thead><tr><th>TASK</th><th>CATEGORY</th><th>REWARD</th><th>SUBMISSIONS</th><th>STATUS</th><th /></tr></thead><tbody>{tasks.map(task => <tr key={task.id}><td><b>{task.name}</b><small>{task.id}</small></td><td>{task.type}</td><td className="money">{task.reward}</td><td>{task.submissions}</td><td><span className={`status status-${task.status.toLowerCase().replaceAll(" ","-")}`}>{task.status}</span></td><td><button className="row-menu" aria-label={`Options for ${task.name}`} onClick={() => setNotice(`Task ${task.id} is sample data. Publishing and editing require the secured API.`)}>···</button></td></tr>)}</tbody></table></div><div className="panel-foot"><span>Showing {tasks.length} sample tasks</span><button onClick={() => setActive("Tasks & campaigns")}>Manage tasks →</button></div></section>
+          {active === "Overview" && <div className="lower-grid"><section className="panel activity-panel"><div className="panel-heading"><div><h2>Recent activity</h2><p>Latest updates from your workspace.</p></div><span className="live-label">DEMO FEED</span></div><div className="activity-item"><span className="activity-icon green">✓</span><span><b>New submission received</b><small>Shopping habits research · 8 minutes ago</small></span><strong>+1</strong></div><div className="activity-item"><span className="activity-icon purple">▤</span><span><b>Task moved to review</b><small>Website checkout review · 34 minutes ago</small></span><strong>↗</strong></div><div className="activity-item"><span className="activity-icon orange">♙</span><span><b>New participant registered</b><small>Participant verification pending · 1 hour ago</small></span><strong>+1</strong></div></section><section className="panel checklist-panel"><div className="panel-heading"><div><h2>Launch readiness</h2><p>Key things to complete before going live.</p></div></div><div className="check-row"><span className="check-empty">✓</span><span><b>Connect production database</b><small>PostgreSQL setup and migrations</small></span></div><div className="check-row"><span className="check-empty">✓</span><span><b>Configure payment provider</b><small>Verify collection and payout support</small></span></div><div className="check-row"><span className="check-empty">✓</span><span><b>Complete admin access controls</b><small>Roles, permissions and audit logs</small></span></div></section></div>}
+        </> : <section className="panel placeholder-panel"><span className="placeholder-icon">{nav.indexOf(active) > -1 ? ["◫","▤","◷","♙","₵","▥","⚙"][nav.indexOf(active)] : "◫"}</span><p className="eyebrow">TASKORA OPERATIONS</p><h1>{active}</h1><p>This workspace is planned for the next implementation milestone. Its production actions will be connected to the secured backend, with role checks and audit logging.</p><button className="subtle-button" onClick={() => setActive("Overview")}>← Back to overview</button></section>}
+        {notice && <div className="toast" role="status"><span>{notice}</span><button onClick={() => setNotice("")}>×</button></div>}
+      </div>
+    </main>
+    {showCreate && <div className="modal-backdrop" onClick={() => setShowCreate(false)}><form className="create-modal" onSubmit={createDraft} onClick={event => event.stopPropagation()}><button type="button" className="modal-close" onClick={() => setShowCreate(false)}>×</button><p className="eyebrow">TASK MANAGEMENT</p><h2>Create a task draft</h2><p className="modal-description">Only authorised Taskora administrators can create opportunities. New tasks stay as drafts until campaign funding and review requirements are confirmed.</p><label>Task title<input value={taskName} onChange={e => setTaskName(e.target.value)} placeholder="e.g. Test a mobile banking app" required /></label><label>Category<select value={taskType} onChange={e => setTaskType(e.target.value)}><option>Survey</option><option>App testing</option><option>Website testing</option><option>Data task</option><option>Research</option></select></label><label>Proposed participant reward (GHS)<input type="number" min="0.01" step="0.01" value={reward} onChange={e => setReward(e.target.value)} required /></label><div className="modal-warning">Demo only: this creates a local draft in your browser. No campaign budget is reserved.</div><button className="primary-button full-button" type="submit">Save draft</button></form></div>}
+  </div>;
+}
+
+function Metric({label,value,change,note,icon}:{label:string;value:string;change:string;note:string;icon:string}) {
+  return <section className="metric-card"><div className="metric-top"><span>{label}</span><i>{icon}</i></div><strong>{value}</strong><div className="metric-foot"><b>{change}</b><span>{note}</span></div></section>;
+}
