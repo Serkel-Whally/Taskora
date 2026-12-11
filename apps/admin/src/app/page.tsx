@@ -30,7 +30,9 @@ export default function AdminHome() {
   const [notice, setNotice] = useState("");
   const [submissions, setSubmissions] = useState<any[]>([]);
   const [submissionsLoading, setSubmissionsLoading] = useState(false);
-  const [reviewBusy, setReviewBusy] = useState<string | null>(null);\n  const [withdrawals, setWithdrawals] = useState<any[]>([]);\n  const [withdrawalsLoading, setWithdrawalsLoading] = useState(false);
+  const [reviewBusy, setReviewBusy] = useState<string | null>(null);
+  const [withdrawals, setWithdrawals] = useState<any[]>([]);
+  const [withdrawalsLoading, setWithdrawalsLoading] = useState(false);
   if (!sessionReady) return <main style={{minHeight:"100vh",display:"grid",placeItems:"center",color:"#718071",fontFamily:"sans-serif"}}>Checking secure admin session…</main>;
 
   async function signOut() {
