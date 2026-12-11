@@ -38,6 +38,18 @@ const passwordSchema = z.string().min(12).max(128);
 const registerSchema = z.object({ email: emailSchema, password: passwordSchema, fullName: z.string().trim().min(2).max(100) }).strict();
 const loginSchema = z.object({ email: emailSchema, password: z.string().min(1).max(128) }).strict();
 const verifySchema = z.object({ token: z.string().min(32).max(256) }).strict();
+const createCampaignSchema = z.object({
+  name: z.string().trim().min(3).max(120),
+  clientName: z.string().trim().min(2).max(120),
+  description: z.string().trim().max(2000).optional(),
+  budgetPesewas: z.number().int().positive().max(1000000000000),
+}).strict();
+const recordFundingSchema = z.object({
+  amountPesewas: z.number().int().positive().max(1000000000000),
+  providerReference: z.string().trim().min(6).max(120),
+  evidenceUrl: z.string().url().refine(value => value.startsWith("https://"), "Evidence URL must use HTTPS."),
+  note: z.string().trim().min(10).max(1000),
+}).strict();
 const createTaskSchema = z.object({
   campaignId: z.string().min(1),
   categoryId: z.string().min(1),
@@ -220,6 +232,83 @@ app.get("/api/v1/admin/me", requireSession, requireAdmin(), asyncRoute(async (re
   response.json({ admin });
 }));
 
+app.get("/api/v1/admin/campaigns", requireSession, requireAdmin([AdminRole.SUPER_ADMIN, AdminRole.OPERATIONS, AdminRole.FINANCE]), asyncRoute(async (_request, response) => {
+  const campaigns = await prisma.campaign.findMany({ orderBy: { createdAt: "desc" }, take: 100 });
+  response.json({ campaigns: campaigns.map(campaign => ({
+    ...campaign,
+    budgetPesewas: campaign.budgetPesewas.toString(),
+    fundedPesewas: campaign.fundedPesewas.toString(),
+    reservedPesewas: campaign.reservedPesewas.toString(),
+  })) });
+}));
+
+app.post("/api/v1/admin/campaigns", requireSession, requireAdmin([AdminRole.SUPER_ADMIN, AdminRole.OPERATIONS]), asyncRoute(async (request, response) => {
+  const parsed = createCampaignSchema.safeParse(request.body);
+  if (!parsed.success) return response.status(400).json({ error: "VALIDATION_ERROR", details: parsed.error.flatten() });
+  const campaign = await prisma.campaign.create({ data: {
+    name: parsed.data.name,
+    clientName: parsed.data.clientName,
+    description: parsed.data.description,
+    budgetPesewas: BigInt(parsed.data.budgetPesewas),
+  }});
+  await prisma.auditLog.create({ data: {
+    adminId: (request as AuthRequest).auth!.adminId!,
+    action: "CAMPAIGN_CREATED",
+    entityType: "Campaign",
+    entityId: campaign.id,
+    metadata: { budgetPesewas: parsed.data.budgetPesewas },
+  }});
+  response.status(201).json({ campaign: {
+    id: campaign.id, name: campaign.name, clientName: campaign.clientName,
+    budgetPesewas: campaign.budgetPesewas.toString(), fundedPesewas: "0",
+  }});
+}));
+
+app.post("/api/v1/admin/campaigns/:id/funding/manual", requireSession, requireAdmin([AdminRole.SUPER_ADMIN, AdminRole.FINANCE]), asyncRoute(async (request, response) => {
+  const parsed = recordFundingSchema.safeParse(request.body);
+  if (!parsed.success) return response.status(400).json({ error: "VALIDATION_ERROR", details: parsed.error.flatten() });
+  const campaign = await prisma.campaign.findUnique({ where: { id: request.params.id } });
+  if (!campaign) return response.status(404).json({ error: "CAMPAIGN_NOT_FOUND" });
+  try {
+    await prisma.$transaction(async tx => {
+      const amount = BigInt(parsed.data.amountPesewas);
+      const updated = await tx.$executeRaw`UPDATE "Campaign"
+        SET "fundedPesewas" = "fundedPesewas" + ${amount}
+        WHERE "id" = ${campaign.id}
+          AND ("fundedPesewas" + ${amount}) <= "budgetPesewas"`;
+      if (updated !== 1) throw new Error("FUNDING_EXCEEDS_BUDGET");
+      await tx.paymentRecord.create({ data: {
+        provider: "manual_bank_transfer",
+        providerReference: parsed.data.providerReference,
+        eventType: "CAMPAIGN_FUNDING_MANUALLY_VERIFIED",
+        amountPesewas: amount,
+        verified: true,
+        payload: { evidenceUrl: parsed.data.evidenceUrl, note: parsed.data.note, verifiedByAdminId: (request as AuthRequest).auth!.adminId! },
+      }});
+      await tx.auditLog.create({ data: {
+        adminId: (request as AuthRequest).auth!.adminId!,
+        action: "CAMPAIGN_FUNDING_RECORDED",
+        entityType: "Campaign",
+        entityId: campaign.id,
+        metadata: { amountPesewas: parsed.data.amountPesewas, providerReference: parsed.data.providerReference },
+      }});
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message === "FUNDING_EXCEEDS_BUDGET") {
+      return response.status(409).json({ error: "FUNDING_EXCEEDS_BUDGET", message: "This funding amount exceeds the campaign's agreed budget." });
+    }
+    if (error instanceof Error && error.message.includes("Unique constraint")) {
+      return response.status(409).json({ error: "PAYMENT_REFERENCE_ALREADY_USED" });
+    }
+    throw error;
+  }
+  const updatedCampaign = await prisma.campaign.findUniqueOrThrow({ where: { id: campaign.id } });
+  response.json({ campaign: {
+    id: updatedCampaign.id, fundedPesewas: updatedCampaign.fundedPesewas.toString(),
+    budgetPesewas: updatedCampaign.budgetPesewas.toString(), reservedPesewas: updatedCampaign.reservedPesewas.toString(),
+  }});
+}));
+
 app.get("/api/v1/admin/tasks", requireSession, requireAdmin([AdminRole.SUPER_ADMIN, AdminRole.OPERATIONS]), asyncRoute(async (_request, response) => {
   const tasks = await prisma.task.findMany({
     orderBy: { createdAt: "desc" }, take: 100,
@@ -249,7 +338,7 @@ app.post("/api/v1/admin/tasks", requireSession, requireAdmin([AdminRole.SUPER_AD
 app.post("/api/v1/admin/tasks/:id/publish", requireSession, requireAdmin([AdminRole.SUPER_ADMIN, AdminRole.OPERATIONS]), asyncRoute(async (request, response) => {
   const task = await prisma.task.findUnique({ where: { id: request.params.id } });
   if (!task) return response.status(404).json({ error: "TASK_NOT_FOUND" });
-  if (task.status !== TaskStatus.DRAFT && task.status !== TaskStatus.PAUSED) {
+  if (task.status !== TaskStatus.DRAFT) {
     return response.status(409).json({ error: "INVALID_TASK_STATE", message: "Only draft or paused tasks can be published." });
   }
   const reserve = BigInt(task.rewardPesewas) * BigInt(task.maxParticipants);
