@@ -267,7 +267,8 @@ app.post("/api/v1/admin/campaigns", requireSession, requireAdmin([AdminRole.SUPE
 app.post("/api/v1/admin/campaigns/:id/funding/manual", requireSession, requireAdmin([AdminRole.SUPER_ADMIN, AdminRole.FINANCE]), asyncRoute(async (request, response) => {
   const parsed = recordFundingSchema.safeParse(request.body);
   if (!parsed.success) return response.status(400).json({ error: "VALIDATION_ERROR", details: parsed.error.flatten() });
-  const campaign = await prisma.campaign.findUnique({ where: { id: request.params.id } });
+  const campaignId = Array.isArray(request.params.id) ? request.params.id[0] : request.params.id;
+  const campaign = await prisma.campaign.findUnique({ where: { id: campaignId } });
   if (!campaign) return response.status(404).json({ error: "CAMPAIGN_NOT_FOUND" });
   try {
     await prisma.$transaction(async tx => {
@@ -336,10 +337,11 @@ app.post("/api/v1/admin/tasks", requireSession, requireAdmin([AdminRole.SUPER_AD
 }));
 
 app.post("/api/v1/admin/tasks/:id/publish", requireSession, requireAdmin([AdminRole.SUPER_ADMIN, AdminRole.OPERATIONS]), asyncRoute(async (request, response) => {
-  const task = await prisma.task.findUnique({ where: { id: request.params.id } });
+  const taskId = Array.isArray(request.params.id) ? request.params.id[0] : request.params.id;
+  const task = await prisma.task.findUnique({ where: { id: taskId } });
   if (!task) return response.status(404).json({ error: "TASK_NOT_FOUND" });
   if (task.status !== TaskStatus.DRAFT) {
-    return response.status(409).json({ error: "INVALID_TASK_STATE", message: "Only draft or paused tasks can be published." });
+    return response.status(409).json({ error: "INVALID_TASK_STATE", message: "Only draft tasks can be published." });
   }
   const reserve = BigInt(task.rewardPesewas) * BigInt(task.maxParticipants);
   const published = await prisma.$transaction(async tx => {
