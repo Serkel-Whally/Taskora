@@ -29,7 +29,7 @@
 - [x] Participant withdrawal history and Finance payout queue
 
 ## Verification and current limitations
-- GitHub Actions has verified typechecking, application/API builds and Prisma schema validation for earlier payout implementation commits. The newest cancellation, webhook reversal and provider failure-reason updates are still awaiting their latest CI result.
+- GitHub Actions run `48812628096` on commit `6303fe99` passed dependency installation, Prisma Client generation, workspace typechecking, application/API builds and Prisma schema validation. The subsequent wallet-copy-only commit `81a381ad` has its own CI run queued.
 - No live Taskora deployment, production database migration, Paystack account activation, real payout, webhook delivery or end-to-end settlement has been verified.
 - The repository does not yet contain a reviewed Prisma migration history. Apply schema changes carefully to the target database before deploying the updated API.
 - Some admin sections, overview metrics and task creation preview remain sample/demo UI and are not fully wired to live API data.
