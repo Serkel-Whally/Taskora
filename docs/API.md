@@ -39,11 +39,28 @@ Manual funding is an operations control, not a payment integration. Finance staf
 | POST | `/tasks/:id/participate` | Participant session | Claim one slot on a published task |
 | POST | `/participations/:id/submit` | Owning participant | Submit structured answers and/or evidence |
 | GET | `/admin/submissions` | Super admin, operations, support | Review queue; optional status filter |
-| POST | `/admin/submissions/:id/review` | Super admin, operations | Approve or reject submitted work with a reason for rejection |
+| POST | `/admin/submissions/:id/review` | Super admin, operations | Approve or reject submitted work with a reason for rejection; approval posts the reward to the ledger atomically |
 
 Claiming uses a conditional SQL increment and creates the participant record and draft submission in one database transaction. The unique task/user constraint prevents a participant claiming the same task twice; the capacity update rolls back if that constraint is hit. Submissions are limited to 20 KB of structured text/evidence metadata. File uploads are not enabled. Once submitted, work is locked unless a future explicit reopen workflow is added.
 
 Admin decisions are persisted in the submission, review history, and audit log. Approval records the task's reward amount as approved metadata only; it does **not** credit a wallet or trigger a payout. Reward settlement remains unavailable until the append-only ledger and verified payment flow exist.
+
+
+## Wallet, rewards and withdrawals
+
+| Method | Route | Access | Purpose |
+|---|---|---|---|
+| GET | `/wallet` | Participant session | Return available GHS balance and the latest 100 ledger entries; balance is calculated from all entries |
+| POST | `/withdrawals` | Participant session | Reserve available funds and create a withdrawal request; requires an `Idempotency-Key` header |
+| GET | `/admin/withdrawals` | Super admin, finance | List withdrawal requests for review |
+
+The ledger uses integer pesewas and balanced debit/credit entries. Verified manual campaign funding posts a debit to the bank-settlement asset account and a credit to that campaign's funds-liability account. The funding endpoint is still a manual record of settlement: Finance must independently verify the bank receipt before using it.
+
+When an administrator approves a submission, the same database transaction changes its status, checks and consumes the campaign/task reward reservation, posts a debit to the campaign-funds liability and a credit to the participant's available-rewards liability, and writes the review/audit records. The unique ledger idempotency key is tied to the submission ID. If any step fails, the entire approval transaction rolls back.
+
+Wallet balances are derived from the complete ledger, not a mutable balance field. A withdrawal request atomically debits the participant's available-rewards liability and credits withdrawals payable. Repeated requests with the same idempotency key and same payload return the existing request; reusing a key with different details is rejected. The destination field accepts only an opaque provider-issued recipient token, never a raw mobile-money number.
+
+**Payouts are not enabled.** A withdrawal request only reserves funds; it does not call a provider or mark a payout successful. Provider recipient registration, signed webhook verification, settlement confirmation, failure reversal, reconciliation and a finance-admin settlement workflow must be completed before withdrawals are exposed to participants. The wallet UI therefore displays balances and activity but does not offer a withdrawal form yet.
 
 ## Local bootstrap
 
@@ -55,4 +72,4 @@ Admin decisions are persisted in the submission, review history, and audit log. 
 
 ## Not implemented yet
 
-Reward posting, a double-entry ledger service, withdrawal processing, provider webhooks, password reset, verification-email resend, MFA, secure file uploads, participant appeal/reopen workflow, and comprehensive automated tests. The UI must not imply that a reward or payout exists until these services are implemented and verified.
+Provider payout execution/webhooks and reconciliation, password reset, verification-email resend, MFA, secure file uploads, participant appeal/reopen workflow, and comprehensive automated tests. The UI must not imply that a reward or payout exists until these services are implemented and verified.
