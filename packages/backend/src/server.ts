@@ -627,14 +627,18 @@ app.get("/api/v1/wallet", requireSession, asyncRoute(async (request, response) =
 app.get("/api/v1/admin/withdrawals", requireSession, requireAdmin([AdminRole.SUPER_ADMIN, AdminRole.FINANCE]), asyncRoute(async (_request, response) => {
   const withdrawals = await prisma.withdrawalRequest.findMany({
     orderBy: { requestedAt: "asc" }, take: 100,
-    include: { user: { select: { id: true, fullName: true, email: true } } },
+    include: {
+      user: { select: { id: true, fullName: true, email: true } },
+      payoutRecipient: { select: { recipientName: true, maskedPhone: true, telco: true } },
+    },
   });
   response.json({ withdrawals: withdrawals.map(item => ({
     id: item.id, amountPesewas: item.amountPesewas.toString(), currency: item.currency,
     status: item.status, destinationType: item.destinationType,
     requestedAt: item.requestedAt, processedAt: item.processedAt,
-    user: item.user,
-    providerReference: item.providerReference,
+    user: item.user, recipient: item.payoutRecipient,
+    providerReference: item.providerReference, providerTransferCode: item.providerTransferCode,
+    providerStatus: item.providerStatus,
   })) });
 }));
 
@@ -643,10 +647,6 @@ app.post("/api/v1/withdrawals", requireSession, asyncRoute(async (request, respo
   if (!userId) return response.status(403).json({ error: "PARTICIPANT_ACCOUNT_REQUIRED" });
   const parsed = withdrawalSchema.safeParse(request.body);
   if (!parsed.success) return response.status(400).json({ error: "VALIDATION_ERROR", details: parsed.error.flatten() });
-  const encryptionKey = getPayoutEncryptionKey();
-  if (!encryptionKey) return response.status(503).json({ error: "PAYOUT_TOKEN_ENCRYPTION_NOT_CONFIGURED", message: "Withdrawal requests are not available until secure recipient-token encryption is configured." });
-  const encryptedDestinationToken = encryptPayoutToken(parsed.data.destinationToken, encryptionKey);
-  const destinationTokenHash = hash(parsed.data.destinationToken);
   const idempotencyKey = request.header("Idempotency-Key");
   if (!idempotencyKey || !/^[A-Za-z0-9:_-]{12,120}$/.test(idempotencyKey)) {
     return response.status(400).json({ error: "IDEMPOTENCY_KEY_REQUIRED", message: "Provide a unique Idempotency-Key header." });
@@ -655,9 +655,13 @@ app.post("/api/v1/withdrawals", requireSession, asyncRoute(async (request, respo
     const result = await prisma.$transaction(async tx => {
       const existing = await tx.withdrawalRequest.findUnique({ where: { idempotencyKey } });
       if (existing) {
-        if (existing.userId !== userId || existing.amountPesewas !== BigInt(parsed.data.amountPesewas) || existing.destinationType !== parsed.data.destinationType || existing.destinationTokenHash !== destinationTokenHash) throw new Error("IDEMPOTENCY_CONFLICT");
+        if (existing.userId !== userId || existing.amountPesewas !== BigInt(parsed.data.amountPesewas) || existing.payoutRecipientId !== parsed.data.recipientId) throw new Error("IDEMPOTENCY_CONFLICT");
         return { existing: true, withdrawal: existing };
       }
+      const recipient = await tx.payoutRecipient.findFirst({
+        where: { id: parsed.data.recipientId, userId, active: true, provider: "PAYSTACK" },
+      });
+      if (!recipient) throw new Error("PAYOUT_RECIPIENT_NOT_FOUND");
       const available = await tx.ledgerAccount.findUnique({ where: { code: `PARTICIPANT_AVAILABLE_GHS:${userId}` } });
       if (!available) throw new Error("INSUFFICIENT_AVAILABLE_BALANCE");
       const entries = await tx.ledgerEntry.findMany({ where: { accountId: available.id } });
@@ -670,11 +674,14 @@ app.post("/api/v1/withdrawals", requireSession, asyncRoute(async (request, respo
         update: {},
       });
       const withdrawal = await tx.withdrawalRequest.create({ data: {
-        userId, amountPesewas: amount, destinationType: parsed.data.destinationType,
-        destinationToken: encryptedDestinationToken, destinationTokenHash, idempotencyKey, status: "REQUESTED",
+        userId, amountPesewas: amount, destinationType: "MOBILE_MONEY",
+        destinationToken: recipient.providerRecipientCode,
+        destinationTokenHash: recipient.providerRecipientCodeHash,
+        payoutRecipientId: recipient.id,
+        idempotencyKey, status: "REQUESTED",
       }});
       const ledger = await tx.ledgerTransaction.create({ data: {
-        reference: `WDR-${withdrawal.id}`, description: "Participant withdrawal requested; funds reserved pending verification",
+        reference: `WDR-${withdrawal.id}`, description: "Participant withdrawal requested; funds reserved pending provider payout",
         idempotencyKey: `withdrawal-request:${withdrawal.id}`, sourceType: "WITHDRAWAL", sourceId: withdrawal.id,
         entries: { create: [
           { accountId: available.id, side: "DEBIT", amountPesewas: amount },
@@ -684,21 +691,19 @@ app.post("/api/v1/withdrawals", requireSession, asyncRoute(async (request, respo
       return { existing: false, withdrawal, ledgerReference: ledger.reference };
     }, { isolationLevel: "Serializable" });
     response.status(result.existing ? 200 : 201).json({
-      message: result.existing ? "This withdrawal request was already received." : "Withdrawal request received. Funds are reserved while the request is reviewed; no payout has been sent.",
+      message: result.existing ? "This withdrawal request was already received." : "Withdrawal request received. Funds are reserved pending Finance review.",
       withdrawal: { id: result.withdrawal.id, amountPesewas: result.withdrawal.amountPesewas.toString(), currency: "GHS", status: result.withdrawal.status, requestedAt: result.withdrawal.requestedAt },
       ledgerReference: result.ledgerReference,
     });
   } catch (error) {
     if (error instanceof Error && error.message === "INSUFFICIENT_AVAILABLE_BALANCE") return response.status(409).json({ error: "INSUFFICIENT_AVAILABLE_BALANCE", message: "Your available reward balance is not enough for this withdrawal." });
+    if (error instanceof Error && error.message === "PAYOUT_RECIPIENT_NOT_FOUND") return response.status(404).json({ error: "PAYOUT_RECIPIENT_NOT_FOUND", message: "Choose an active mobile-money recipient registered to your account." });
     if (error instanceof Error && error.message === "IDEMPOTENCY_CONFLICT") return response.status(409).json({ error: "IDEMPOTENCY_CONFLICT" });
-    if (error instanceof Error && (error.message.includes("P2002") || error.message.includes("Unique constraint"))) {
-      return response.status(409).json({ error: "DUPLICATE_WITHDRAWAL_REQUEST", message: "A request with this idempotency key already exists." });
-    }
+    if (error instanceof Error && (error.message.includes("P2002") || error.message.includes("Unique constraint"))) return response.status(409).json({ error: "DUPLICATE_WITHDRAWAL_REQUEST" });
     throw error;
   }
 }));
 
-/** Admin review is deliberately separate from reward settlement. */
 app.get("/api/v1/admin/submissions", requireSession, requireAdmin([AdminRole.SUPER_ADMIN, AdminRole.OPERATIONS, AdminRole.SUPPORT]), asyncRoute(async (request, response) => {
   const status = typeof request.query.status === "string" ? request.query.status : undefined;
   const allowedStatuses = ["SUBMITTED", "UNDER_REVIEW", "APPROVED", "REJECTED", "DISPUTED"];
