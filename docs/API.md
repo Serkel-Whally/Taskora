@@ -43,7 +43,7 @@ Manual funding is an operations control, not a payment integration. Finance staf
 
 Claiming uses a conditional SQL increment and creates the participant record and draft submission in one database transaction. The unique task/user constraint prevents a participant claiming the same task twice; the capacity update rolls back if that constraint is hit. Submissions are limited to 20 KB of structured text/evidence metadata. File uploads are not enabled. Once submitted, work is locked unless a future explicit reopen workflow is added.
 
-Admin decisions are persisted in the submission, review history, and audit log. Approval records the task's reward amount as approved metadata only; it does **not** credit a wallet or trigger a payout. Reward settlement remains unavailable until the append-only ledger and verified payment flow exist.
+Admin decisions are persisted in the submission, review history, and audit log. Approval atomically consumes the funded campaign reservation and credits the participant's available-rewards liability account in the append-only ledger. The subsequent payout is a separate workflow.
 
 
 ## Wallet, rewards and withdrawals
