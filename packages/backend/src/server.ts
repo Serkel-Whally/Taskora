@@ -989,13 +989,13 @@ app.post("/api/v1/webhooks/paystack", async (request, response, next) => {
           ] },
         }});
         await tx.withdrawalRequest.update({ where: { id: withdrawal.id }, data: { status: "FAILED", providerStatus: "FAILED", providerTransferCode: data.transfer_code, processedAt: new Date() } });
-      } else if (eventName === "transfer.reversed" && current.status === "PAID") {
+      } else if (eventName === "transfer.reversed" && ["PROCESSING", "PAID"].includes(current.status)) {
         if (!available) throw new Error("PARTICIPANT_AVAILABLE_ACCOUNT_MISSING");
         await tx.ledgerTransaction.create({ data: {
           reference: `PAYOUT-REVERSED-${withdrawal.id}`, description: "Reversed Paystack payout returned to participant available rewards",
           idempotencyKey: `paystack-transfer-reversed:${withdrawal.id}`, sourceType: "WITHDRAWAL_PAYOUT_REVERSAL", sourceId: withdrawal.id,
           entries: { create: [
-            { accountId: bank.id, side: "DEBIT", amountPesewas: withdrawal.amountPesewas },
+            ...(current.status === "PROCESSING" ? [{ accountId: payable.id, side: "DEBIT" as const, amountPesewas: withdrawal.amountPesewas }] : [{ accountId: bank.id, side: "DEBIT" as const, amountPesewas: withdrawal.amountPesewas }]),
             { accountId: available.id, side: "CREDIT", amountPesewas: withdrawal.amountPesewas },
           ] },
         }});
