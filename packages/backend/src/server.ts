@@ -328,8 +328,8 @@ app.post("/api/v1/admin/campaigns/:id/funding/manual", requireSession, requireAd
         payload: { evidenceUrl: parsed.data.evidenceUrl, note: parsed.data.note, verifiedByAdminId: (request as AuthRequest).auth!.adminId! },
       }});
       const bank = await tx.ledgerAccount.upsert({
-        where: { code: "TASKORA_BANK_SETTLEMENT_GHS" },
-        create: { code: "TASKORA_BANK_SETTLEMENT_GHS", name: "Verified bank settlements", type: "ASSET", currency: "GHS" },
+        where: { code: "PAYSTACK_DISBURSEMENT_BALANCE_GHS" },
+        create: { code: "PAYSTACK_DISBURSEMENT_BALANCE_GHS", name: "Paystack disbursement balance", type: "ASSET", currency: "GHS" },
         update: {},
       });
       const campaignFunds = await tx.ledgerAccount.upsert({
@@ -935,8 +935,8 @@ app.post("/api/v1/webhooks/paystack", async (request, response, next) => {
       if (!payable) throw new Error("WITHDRAWALS_PAYABLE_ACCOUNT_MISSING");
       const available = await tx.ledgerAccount.findUnique({ where: { code: `PARTICIPANT_AVAILABLE_GHS:${withdrawal.userId}` } });
       const bank = await tx.ledgerAccount.upsert({
-        where: { code: "TASKORA_BANK_SETTLEMENT_GHS" },
-        create: { code: "TASKORA_BANK_SETTLEMENT_GHS", name: "Verified bank settlements", type: "ASSET", currency: "GHS" },
+        where: { code: "PAYSTACK_DISBURSEMENT_BALANCE_GHS" },
+        create: { code: "PAYSTACK_DISBURSEMENT_BALANCE_GHS", name: "Paystack disbursement balance", type: "ASSET", currency: "GHS" },
         update: {},
       });
       if (eventName === "transfer.success" && current.status === "PROCESSING") {
