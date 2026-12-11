@@ -669,11 +669,7 @@ app.post("/api/v1/admin/paystack-balance/topups", requireSession, requireAdmin([
       });
       const bank = await tx.ledgerAccount.findUnique({ where: { code: "TASKORA_BANK_SETTLEMENT_GHS" } });
       if (!bank) throw new Error("BANK_SETTLEMENT_ACCOUNT_MISSING");
-      const [paystackEntries, bankEntries] = await Promise.all([
-        tx.ledgerEntry.findMany({ where: { accountId: paystack.id } }),
-        tx.ledgerEntry.findMany({ where: { accountId: bank.id } }),
-      ]);
-      const paystackLedger = paystackEntries.reduce((total, entry) => total + (entry.side === "DEBIT" ? entry.amountPesewas : -entry.amountPesewas), 0n);
+      const bankEntries = await tx.ledgerEntry.findMany({ where: { accountId: bank.id } });
       const bankLedger = bankEntries.reduce((total, entry) => total + (entry.side === "DEBIT" ? entry.amountPesewas : -entry.amountPesewas), 0n);
       if (providerBalance < amount) throw new Error("PROVIDER_TOPUP_NOT_VISIBLE");
       if (bankLedger < amount) throw new Error("BANK_LEDGER_FUNDS_INSUFFICIENT");
@@ -700,7 +696,7 @@ app.post("/api/v1/admin/paystack-balance/topups", requireSession, requireAdmin([
       }});
     }, { isolationLevel: "Serializable" });
   } catch (error) {
-    if (error instanceof Error && error.message === "PROVIDER_TOPUP_NOT_VISIBLE") return response.status(409).json({ error: "PROVIDER_TOPUP_NOT_VISIBLE", message: "The Paystack GHS balance does not yet reflect this top-up. Reconcile the provider balance before recording it." });
+    if (error instanceof Error && error.message === "PROVIDER_TOPUP_NOT_VISIBLE") return response.status(409).json({ error: "PROVIDER_TOPUP_NOT_VISIBLE", message: "Paystack's available GHS balance is below the amount being recorded. Reconcile the provider balance before recording the top-up." });
     if (error instanceof Error && error.message === "BANK_LEDGER_FUNDS_INSUFFICIENT") return response.status(409).json({ error: "BANK_LEDGER_FUNDS_INSUFFICIENT", message: "The Taskora bank-settlement ledger balance does not cover this transfer." });
     if (error instanceof Error && error.message === "BANK_SETTLEMENT_ACCOUNT_MISSING") return response.status(409).json({ error: "BANK_SETTLEMENT_ACCOUNT_MISSING" });
     if (error instanceof Error && error.message.includes("P2002")) return response.status(409).json({ error: "TOPUP_ALREADY_RECORDED" });
