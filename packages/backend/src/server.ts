@@ -399,7 +399,7 @@ app.get("/api/v1/my/tasks", requireSession, asyncRoute(async (request, response)
     take: 100,
     include: {
       task: { select: {
-        id: true, title: true, slug: true, summary: true, rewardPesewas: true,
+        id: true, title: true, slug: true, summary: true, instructions: true, rewardPesewas: true,
         estimatedMinutes: true, status: true, endsAt: true,
         category: { select: { name: true } },
       }},
