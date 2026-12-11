@@ -675,7 +675,7 @@ app.post("/api/v1/admin/paystack-balance/topups", requireSession, requireAdmin([
       ]);
       const paystackLedger = paystackEntries.reduce((total, entry) => total + (entry.side === "DEBIT" ? entry.amountPesewas : -entry.amountPesewas), 0n);
       const bankLedger = bankEntries.reduce((total, entry) => total + (entry.side === "DEBIT" ? entry.amountPesewas : -entry.amountPesewas), 0n);
-      if (providerBalance < paystackLedger + amount) throw new Error("PROVIDER_TOPUP_NOT_VISIBLE");
+      if (providerBalance < amount) throw new Error("PROVIDER_TOPUP_NOT_VISIBLE");
       if (bankLedger < amount) throw new Error("BANK_LEDGER_FUNDS_INSUFFICIENT");
       await tx.ledgerTransaction.create({ data: {
         reference: `PST-TOPUP-${parsed.data.providerReference}`,
@@ -826,6 +826,17 @@ app.post("/api/v1/admin/withdrawals/:id/initiate", requireSession, requireAdmin(
     });
     if (claimed.count !== 1) return response.status(409).json({ error: "WITHDRAWAL_STATE_CHANGED" });
   }
+  const [balanceResponse, payoutAccount] = await Promise.all([
+    fetch("https://api.paystack.co/balance", { headers: { Authorization: `Bearer ${secret}` }, signal: AbortSignal.timeout(15000) }),
+    prisma.ledgerAccount.findUnique({ where: { code: "PAYSTACK_DISBURSEMENT_BALANCE_GHS" } }),
+  ]);
+  const balanceResult = await balanceResponse.json() as { status?: boolean; data?: Array<{ currency?: string; balance?: number }> };
+  if (!balanceResponse.ok || !balanceResult.status) return response.status(502).json({ error: "PAYSTACK_BALANCE_UNAVAILABLE" });
+  const providerBalance = BigInt(balanceResult.data?.find(item => item.currency === "GHS")?.balance ?? 0);
+  const payoutEntries = payoutAccount ? await prisma.ledgerEntry.findMany({ where: { accountId: payoutAccount.id } }) : [];
+  const ledgerBalance = payoutEntries.reduce((total, entry) => total + (entry.side === "DEBIT" ? entry.amountPesewas : -entry.amountPesewas), 0n);
+  if (providerBalance < withdrawal.amountPesewas) return response.status(409).json({ error: "PAYSTACK_PROVIDER_BALANCE_INSUFFICIENT", message: "Paystack's available GHS balance does not cover this withdrawal. Replenish and reconcile the provider balance first." });
+  if (ledgerBalance < withdrawal.amountPesewas) return response.status(409).json({ error: "PAYSTACK_LEDGER_BALANCE_INSUFFICIENT", message: "The recorded Paystack disbursement balance does not cover this withdrawal. Finance must record a verified top-up before sending it." });
   const recipientCode = decryptPayoutToken(withdrawal.payoutRecipient.providerRecipientCode, encryptionKey);
   if (withdrawal.providerReference) {
     const verified = await fetch(`https://api.paystack.co/transfer/verify/${encodeURIComponent(reference)}`, {
