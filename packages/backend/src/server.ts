@@ -985,7 +985,7 @@ app.post("/api/v1/webhooks/paystack", async (request, response, next) => {
       valid = left.length === right.length && timingSafeEqual(left, right);
     }
     if (!valid) return response.status(401).json({ error: "INVALID_PAYSTACK_SIGNATURE" });
-    const event = JSON.parse(rawBody.toString("utf8")) as { event?: string; data?: { reference?: string; transfer_code?: string; amount?: number; currency?: string; status?: string } };
+    const event = JSON.parse(rawBody.toString("utf8")) as { event?: string; data?: { reference?: string; transfer_code?: string; amount?: number; currency?: string; status?: string; reason?: string } };
     if (!["transfer.success", "transfer.failed", "transfer.reversed"].includes(event.event ?? "")) return response.sendStatus(200);
     const data = event.data;
     if (!data?.reference || !data.transfer_code || !Number.isSafeInteger(data.amount) || data.currency !== "GHS") return response.status(400).json({ error: "INVALID_TRANSFER_EVENT" });
@@ -1027,7 +1027,7 @@ app.post("/api/v1/webhooks/paystack", async (request, response, next) => {
             { accountId: available.id, side: "CREDIT", amountPesewas: withdrawal.amountPesewas },
           ] },
         }});
-        await tx.withdrawalRequest.update({ where: { id: withdrawal.id }, data: { status: "FAILED", providerStatus: "FAILED", providerTransferCode: data.transfer_code, processedAt: new Date() } });
+        await tx.withdrawalRequest.update({ where: { id: withdrawal.id }, data: { status: "FAILED", providerStatus: "FAILED", failureReason: data.reason ?? "Paystack reported a failed transfer.", providerTransferCode: data.transfer_code, processedAt: new Date() } });
       } else if (eventName === "transfer.reversed" && ["PROCESSING", "PAID"].includes(current.status)) {
         if (!available) throw new Error("PARTICIPANT_AVAILABLE_ACCOUNT_MISSING");
         await tx.ledgerTransaction.create({ data: {
@@ -1038,7 +1038,7 @@ app.post("/api/v1/webhooks/paystack", async (request, response, next) => {
             { accountId: available.id, side: "CREDIT", amountPesewas: withdrawal.amountPesewas },
           ] },
         }});
-        await tx.withdrawalRequest.update({ where: { id: withdrawal.id }, data: { status: "REVERSED", providerStatus: "REVERSED", processedAt: new Date() } });
+        await tx.withdrawalRequest.update({ where: { id: withdrawal.id }, data: { status: "REVERSED", providerStatus: "REVERSED", failureReason: data.reason ?? "Paystack reversed the transfer.", processedAt: new Date() } });
       }
       await tx.paymentRecord.create({ data: {
         provider: "PAYSTACK", providerReference: eventReference, eventType: eventName,
