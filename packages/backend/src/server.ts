@@ -25,6 +25,12 @@ app.use(cors({
   credentials: true,
 }));
 app.use(express.json({ limit: "1mb" }));
+app.use((request, response, next) => {
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method) && request.headers.origin && !allowedOrigins.includes(request.headers.origin)) {
+    return response.status(403).json({ error: "ORIGIN_NOT_ALLOWED" });
+  }
+  return next();
+});
 
 const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: "draft-7", legacyHeaders: false });
 const emailSchema = z.string().trim().email().max(254).transform(value => value.toLowerCase());
@@ -41,7 +47,7 @@ const createTaskSchema = z.object({
   rewardPesewas: z.number().int().positive().max(100000000),
   estimatedMinutes: z.number().int().min(1).max(1440),
   maxParticipants: z.number().int().min(1).max(100000),
-  submissionSchema: z.record(z.string(), z.unknown()).default({}),
+  submissionSchema: z.record(z.string(), z.any()).default({}),
 }).strict();
 
 type AuthContext = { userId?: string; adminId?: string; role?: AdminRole };
@@ -52,7 +58,7 @@ const asyncRoute = (handler: AsyncHandler): RequestHandler => (request, response
 };
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const issueToken = () => randomBytes(32).toString("base64url");
-const cookieOptions = { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax" as const, path: "/", maxAge: sessionDurationMs };
+const cookieOptions = { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: (process.env.NODE_ENV === "production" ? "none" : "lax") as "none" | "lax", path: "/", maxAge: sessionDurationMs };
 const readCookie = (request: Request, name: string) => {
   const entry = request.headers.cookie?.split(";").map(value => value.trim()).find(value => value.startsWith(name + "="));
   return entry ? decodeURIComponent(entry.slice(name.length + 1)) : undefined;
@@ -109,6 +115,9 @@ app.get("/api/v1", (_request, response) => response.json({ name: "Taskora API", 
 app.post("/api/v1/auth/register", authLimiter, asyncRoute(async (request, response) => {
   const parsed = registerSchema.safeParse(request.body);
   if (!parsed.success) return response.status(400).json({ error: "VALIDATION_ERROR", details: parsed.error.flatten() });
+  if (process.env.NODE_ENV === "production" && (!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM || !process.env.WEB_ORIGIN)) {
+    return response.status(503).json({ error: "EMAIL_NOT_CONFIGURED", message: "Registration is temporarily unavailable while email verification is configured." });
+  }
   const existing = await prisma.user.findUnique({ where: { email: parsed.data.email } });
   if (existing) return response.status(409).json({ error: "EMAIL_IN_USE", message: "An account with this email already exists." });
   const token = issueToken();
@@ -122,6 +131,24 @@ app.post("/api/v1/auth/register", authLimiter, asyncRoute(async (request, respon
     },
     select: { id: true, email: true, fullName: true, status: true },
   });
+  if (process.env.NODE_ENV === "production") {
+    const verificationUrl = `${process.env.WEB_ORIGIN}/verify-email?token=${encodeURIComponent(token)}`;
+    const emailResponse = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from: process.env.EMAIL_FROM,
+        to: [user.email],
+        subject: "Verify your Taskora email",
+        html: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#202a24"><h1>Welcome to Taskora</h1><p>Confirm your email address to activate your account.</p><p><a href="${verificationUrl}" style="display:inline-block;background:#1d2b23;color:white;padding:13px 20px;border-radius:7px;text-decoration:none">Verify email address</a></p><p>This link expires in 24 hours. If you did not create this account, you can ignore this email.</p></div>`,
+      }),
+    });
+    if (!emailResponse.ok) {
+      await prisma.user.delete({ where: { id: user.id } });
+      console.error("Taskora verification email provider returned", emailResponse.status);
+      return response.status(502).json({ error: "VERIFICATION_EMAIL_FAILED", message: "We could not send your verification email. Please try again." });
+    }
+  }
   response.status(201).json({
     message: "Account created. Verify your email before signing in.",
     user,
@@ -164,6 +191,19 @@ app.post("/api/v1/auth/admin/login", authLimiter, asyncRoute(async (request, res
   response.json({ admin: { id: admin.id, email: admin.email, fullName: admin.fullName, role: admin.role } });
 }));
 
+app.get("/api/v1/auth/me", requireSession, asyncRoute(async (request, response) => {
+  const auth = (request as AuthRequest).auth!;
+  if (auth.userId) {
+    const user = await prisma.user.findUnique({ where: { id: auth.userId }, select: { id: true, email: true, fullName: true } });
+    return response.json({ user });
+  }
+  if (auth.adminId) {
+    const admin = await prisma.adminUser.findUnique({ where: { id: auth.adminId }, select: { id: true, email: true, fullName: true, role: true } });
+    return response.json({ admin });
+  }
+  return response.status(401).json({ error: "UNAUTHENTICATED" });
+}));
+
 app.post("/api/v1/auth/logout", requireSession, asyncRoute(async (request, response) => {
   const rawToken = readCookie(request, sessionCookie);
   if (rawToken) await prisma.session.deleteMany({ where: { tokenHash: hash(rawToken) } });
@@ -199,6 +239,7 @@ app.post("/api/v1/admin/tasks", requireSession, requireAdmin([AdminRole.SUPER_AD
   const slugBase = parsed.data.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 90);
   const task = await prisma.task.create({ data: {
     ...parsed.data,
+    submissionSchema: parsed.data.submissionSchema,
     slug: `${slugBase}-${randomBytes(3).toString("hex")}`,
     status: TaskStatus.DRAFT,
   }});
