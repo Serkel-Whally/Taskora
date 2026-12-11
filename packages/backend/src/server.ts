@@ -5,7 +5,7 @@ import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 import { PrismaClient, AdminRole, UserStatus, TaskStatus } from "@prisma/client";
 import bcrypt from "bcryptjs";
-import { createHash, randomBytes } from "node:crypto";
+import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 
 const prisma = new PrismaClient();
@@ -88,6 +88,18 @@ const asyncRoute = (handler: AsyncHandler): RequestHandler => (request, response
   void handler(request as AuthRequest, response, next).catch(next);
 };
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+const getPayoutEncryptionKey = () => {
+  const configured = process.env.PAYOUT_TOKEN_ENCRYPTION_KEY;
+  if (!configured) return null;
+  const key = Buffer.from(configured, "base64");
+  return key.length === 32 ? key : null;
+};
+const encryptPayoutToken = (value: string, key: Buffer) => {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  const ciphertext = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+  return `v1.${iv.toString("base64url")}.${cipher.getAuthTag().toString("base64url")}.${ciphertext.toString("base64url")}`;
+};
 const issueToken = () => randomBytes(32).toString("base64url");
 const cookieOptions = { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: (process.env.NODE_ENV === "production" ? "none" : "lax") as "none" | "lax", path: "/", maxAge: sessionDurationMs };
 const readCookie = (request: Request, name: string) => {
@@ -576,6 +588,10 @@ app.post("/api/v1/withdrawals", requireSession, asyncRoute(async (request, respo
   if (!userId) return response.status(403).json({ error: "PARTICIPANT_ACCOUNT_REQUIRED" });
   const parsed = withdrawalSchema.safeParse(request.body);
   if (!parsed.success) return response.status(400).json({ error: "VALIDATION_ERROR", details: parsed.error.flatten() });
+  const encryptionKey = getPayoutEncryptionKey();
+  if (!encryptionKey) return response.status(503).json({ error: "PAYOUT_TOKEN_ENCRYPTION_NOT_CONFIGURED", message: "Withdrawal requests are not available until secure recipient-token encryption is configured." });
+  const encryptedDestinationToken = encryptPayoutToken(parsed.data.destinationToken, encryptionKey);
+  const destinationTokenHash = hash(parsed.data.destinationToken);
   const idempotencyKey = request.header("Idempotency-Key");
   if (!idempotencyKey || !/^[A-Za-z0-9:_-]{12,120}$/.test(idempotencyKey)) {
     return response.status(400).json({ error: "IDEMPOTENCY_KEY_REQUIRED", message: "Provide a unique Idempotency-Key header." });
@@ -584,7 +600,7 @@ app.post("/api/v1/withdrawals", requireSession, asyncRoute(async (request, respo
     const result = await prisma.$transaction(async tx => {
       const existing = await tx.withdrawalRequest.findUnique({ where: { idempotencyKey } });
       if (existing) {
-        if (existing.userId !== userId || existing.amountPesewas !== BigInt(parsed.data.amountPesewas) || existing.destinationType !== parsed.data.destinationType || existing.destinationToken !== parsed.data.destinationToken) throw new Error("IDEMPOTENCY_CONFLICT");
+        if (existing.userId !== userId || existing.amountPesewas !== BigInt(parsed.data.amountPesewas) || existing.destinationType !== parsed.data.destinationType || existing.destinationTokenHash !== destinationTokenHash) throw new Error("IDEMPOTENCY_CONFLICT");
         return { existing: true, withdrawal: existing };
       }
       const available = await tx.ledgerAccount.findUnique({ where: { code: `PARTICIPANT_AVAILABLE_GHS:${userId}` } });
@@ -600,7 +616,7 @@ app.post("/api/v1/withdrawals", requireSession, asyncRoute(async (request, respo
       });
       const withdrawal = await tx.withdrawalRequest.create({ data: {
         userId, amountPesewas: amount, destinationType: parsed.data.destinationType,
-        destinationToken: parsed.data.destinationToken, idempotencyKey, status: "REQUESTED",
+        destinationToken: encryptedDestinationToken, destinationTokenHash, idempotencyKey, status: "REQUESTED",
       }});
       const ledger = await tx.ledgerTransaction.create({ data: {
         reference: `WDR-${withdrawal.id}`, description: "Participant withdrawal requested; funds reserved pending verification",
