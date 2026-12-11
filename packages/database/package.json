@@ -1,0 +1,8 @@
+{
+  "name": "@taskora/database",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": { "generate": "prisma generate", "validate": "prisma validate", "format": "prisma format" },
+  "dependencies": { "@prisma/client": "^6.5.0" },
+  "devDependencies": { "prisma": "^6.5.0" }
+}
