@@ -692,6 +692,12 @@ app.post("/api/v1/admin/submissions/:id/review", requireSession, requireAdmin([A
         },
         update: {},
       });
+      const campaignLedgerTotals = await tx.ledgerEntry.groupBy({
+        by: ["side"], where: { accountId: campaignFunds.id }, _sum: { amountPesewas: true },
+      });
+      const campaignCredits = campaignLedgerTotals.find(item => item.side === "CREDIT")?._sum.amountPesewas ?? 0n;
+      const campaignDebits = campaignLedgerTotals.find(item => item.side === "DEBIT")?._sum.amountPesewas ?? 0n;
+      if (campaignCredits - campaignDebits < amount) throw new Error("REWARD_LEDGER_UNFUNDED");
       const campaignSpend = await tx.$executeRaw`UPDATE "Campaign"
         SET "reservedPesewas" = "reservedPesewas" - ${amount},
             "spentPesewas" = "spentPesewas" + ${amount}
