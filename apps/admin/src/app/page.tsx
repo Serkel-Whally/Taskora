@@ -13,10 +13,12 @@ const initialTasks = [
 export default function AdminHome() {
   const router = useRouter();
   const [sessionReady, setSessionReady] = useState(false);
+  const [adminName, setAdminName] = useState("Administrator");
+  const [adminRole, setAdminRole] = useState("");
   useEffect(() => {
     const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
     fetch(`${api}/api/v1/admin/me`, { credentials: "include" })
-      .then(response => { if (!response.ok) throw new Error("Unauthenticated"); setSessionReady(true); })
+      .then(async response => { if (!response.ok) throw new Error("Unauthenticated"); const result = await response.json(); setAdminName(result.admin.fullName); setAdminRole(result.admin.role.replaceAll("_", " ").toLowerCase()); setSessionReady(true); })
       .catch(() => router.replace("/login"));
   }, [router]);
   const [active, setActive] = useState("Overview");
@@ -27,6 +29,12 @@ export default function AdminHome() {
   const [reward, setReward] = useState("10");
   const [notice, setNotice] = useState("");
   if (!sessionReady) return <main style={{minHeight:"100vh",display:"grid",placeItems:"center",color:"#718071",fontFamily:"sans-serif"}}>Checking secure admin session…</main>;
+
+  async function signOut() {
+    const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+    await fetch(`${api}/api/v1/auth/logout`, { method: "POST", credentials: "include" }).catch(() => undefined);
+    router.replace("/login");
+  }
 
   function createDraft(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -45,7 +53,7 @@ export default function AdminHome() {
       <div className="workspace"><span className="workspace-avatar">T</span><span><b>Taskora Ghana</b><small>Operations workspace</small></span><span className="chevron">⌄</span></div>
       <p className="nav-label">WORKSPACE</p>
       <nav>{nav.map((item, index) => <button key={item} className={active === item ? "side-link active" : "side-link"} onClick={() => setActive(item)}><span className="side-icon">{["◫", "▤", "◷", "♙", "₵", "▥", "⚙"][index]}</span>{item}{item === "Submissions" && <i>12</i>}</button>)}</nav>
-      <div className="sidebar-bottom"><div className="help-card"><span>Need a hand?</span><p>Visit the operations guide for help with Taskora.</p><button onClick={() => setNotice("The operations guide will be connected in a later milestone.")}>Open help centre ↗</button></div><div className="admin-user"><span className="user-avatar">SA</span><span><b>Sample Admin</b><small>Preview account</small></span><span className="chevron">···</span></div></div>
+      <div className="sidebar-bottom"><div className="help-card"><span>Need a hand?</span><p>Visit the operations guide for help with Taskora.</p><button onClick={() => setNotice("The operations guide will be connected in a later milestone.")}>Open help centre ↗</button></div><div className="admin-user"><span className="user-avatar">SA</span><span><b>{adminName}</b><small>{adminRole || "Administrator"}</small></span><button className="logout-button" onClick={signOut} aria-label="Sign out" title="Sign out">↪</button></div></div>
     </aside>
     <main className="admin-main">
       <header className="admin-header"><div><span className="breadcrumb">Workspace</span><span className="breadcrumb-sep">/</span><b>{active}</b></div><div className="header-actions"><span className="environment-pill"><i /> DEMO ENVIRONMENT</span><button className="icon-button" aria-label="Notifications" onClick={() => setNotice("No live notifications are connected in this preview.")}>♧</button><span className="header-avatar">SA</span></div></header>
