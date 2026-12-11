@@ -69,6 +69,8 @@ model User {
   updatedAt     DateTime     @updatedAt
   profile       UserProfile?
   participations TaskParticipation[]
+  sessions       Session[]
+  verificationToken EmailVerificationToken?
   withdrawals   WithdrawalRequest[]
   @@index([status, createdAt])
 }
@@ -92,6 +94,7 @@ model AdminUser {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
   auditLogs    AuditLog[]
+  sessions     Session[]
 }
 
 model Campaign {
@@ -102,6 +105,7 @@ model Campaign {
   currency       String   @default("GHS")
   budgetPesewas  BigInt
   fundedPesewas  BigInt   @default(0)
+  reservedPesewas BigInt  @default(0)
   startsAt       DateTime?
   endsAt         DateTime?
   createdAt      DateTime @default(now())
@@ -129,6 +133,7 @@ model Task {
   estimatedMinutes    Int
   maxParticipants     Int
   publishedCount      Int          @default(0)
+  reservedBudgetPesewas Int        @default(0)
   status              TaskStatus   @default(DRAFT)
   eligibility         Json?
   submissionSchema    Json
@@ -281,4 +286,28 @@ model AuditLog {
   admin       AdminUser? @relation(fields: [adminId], references: [id])
   @@index([entityType, entityId, createdAt])
   @@index([adminId, createdAt])
+}
+
+model Session {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique
+  userId    String?
+  adminId   String?
+  expiresAt DateTime
+  createdAt DateTime  @default(now())
+  user      User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  admin     AdminUser? @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  @@index([userId, expiresAt])
+  @@index([adminId, expiresAt])
+  @@index([expiresAt])
+}
+
+model EmailVerificationToken {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([expiresAt])
 }

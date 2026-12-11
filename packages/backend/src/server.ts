@@ -1,12 +1,19 @@
+import "dotenv/config";
 import cors from "cors";
-import express from "express";
+import express, { type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import helmet from "helmet";
+import rateLimit from "express-rate-limit";
+import { PrismaClient, AdminRole, UserStatus, TaskStatus } from "@prisma/client";
+import bcrypt from "bcryptjs";
+import { createHash, randomBytes } from "node:crypto";
+import { z } from "zod";
 
+const prisma = new PrismaClient();
 const app = express();
 const port = Number(process.env.PORT ?? 4000);
-const allowedOrigins = [process.env.WEB_ORIGIN, process.env.ADMIN_ORIGIN].filter(
-  (origin): origin is string => Boolean(origin),
-);
+const sessionCookie = "taskora_session";
+const sessionDurationMs = 7 * 24 * 60 * 60 * 1000;
+const allowedOrigins = [process.env.WEB_ORIGIN, process.env.ADMIN_ORIGIN].filter((origin): origin is string => Boolean(origin));
 
 app.disable("x-powered-by");
 app.use(helmet());
@@ -19,28 +26,230 @@ app.use(cors({
 }));
 app.use(express.json({ limit: "1mb" }));
 
-app.get("/health", (_request, response) => {
-  response.status(200).json({
-    status: "ok",
-    service: "taskora-api",
-    environment: process.env.NODE_ENV ?? "development",
-    timestamp: new Date().toISOString(),
+const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: "draft-7", legacyHeaders: false });
+const emailSchema = z.string().trim().email().max(254).transform(value => value.toLowerCase());
+const passwordSchema = z.string().min(12).max(128);
+const registerSchema = z.object({ email: emailSchema, password: passwordSchema, fullName: z.string().trim().min(2).max(100) }).strict();
+const loginSchema = z.object({ email: emailSchema, password: z.string().min(1).max(128) }).strict();
+const verifySchema = z.object({ token: z.string().min(32).max(256) }).strict();
+const createTaskSchema = z.object({
+  campaignId: z.string().min(1),
+  categoryId: z.string().min(1),
+  title: z.string().trim().min(5).max(120),
+  summary: z.string().trim().min(10).max(300),
+  instructions: z.string().trim().min(20).max(10000),
+  rewardPesewas: z.number().int().positive().max(100000000),
+  estimatedMinutes: z.number().int().min(1).max(1440),
+  maxParticipants: z.number().int().min(1).max(100000),
+  submissionSchema: z.record(z.string(), z.unknown()).default({}),
+}).strict();
+
+type AuthContext = { userId?: string; adminId?: string; role?: AdminRole };
+type AuthRequest = Request & { auth?: AuthContext };
+type AsyncHandler = (request: AuthRequest, response: Response, next: NextFunction) => Promise<unknown>;
+const asyncRoute = (handler: AsyncHandler): RequestHandler => (request, response, next) => {
+  void handler(request as AuthRequest, response, next).catch(next);
+};
+const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+const issueToken = () => randomBytes(32).toString("base64url");
+const cookieOptions = { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax" as const, path: "/", maxAge: sessionDurationMs };
+const readCookie = (request: Request, name: string) => {
+  const entry = request.headers.cookie?.split(";").map(value => value.trim()).find(value => value.startsWith(name + "="));
+  return entry ? decodeURIComponent(entry.slice(name.length + 1)) : undefined;
+};
+
+async function createSession(response: Response, identity: { userId?: string; adminId?: string }) {
+  const rawToken = issueToken();
+  await prisma.session.create({ data: { tokenHash: hash(rawToken), ...identity, expiresAt: new Date(Date.now() + sessionDurationMs) } });
+  response.cookie(sessionCookie, rawToken, cookieOptions);
+}
+
+const requireSession: RequestHandler = async (request, response, next) => {
+  try {
+    const rawToken = readCookie(request, sessionCookie);
+    if (!rawToken) return response.status(401).json({ error: "UNAUTHENTICATED", message: "Please sign in." });
+    const session = await prisma.session.findUnique({
+      where: { tokenHash: hash(rawToken) },
+      include: { user: true, admin: true },
+    });
+    if (!session || session.expiresAt <= new Date()) {
+      if (session) await prisma.session.delete({ where: { id: session.id } });
+      response.clearCookie(sessionCookie, { path: "/" });
+      return response.status(401).json({ error: "SESSION_EXPIRED", message: "Please sign in again." });
+    }
+    if (session.userId && session.user?.status !== UserStatus.ACTIVE) {
+      return response.status(403).json({ error: "ACCOUNT_NOT_ACTIVE", message: "Verify your email or contact support." });
+    }
+    if (session.adminId && !session.admin?.active) {
+      return response.status(403).json({ error: "ADMIN_DISABLED", message: "This administrator account is disabled." });
+    }
+    (request as AuthRequest).auth = {
+      userId: session.userId ?? undefined,
+      adminId: session.adminId ?? undefined,
+      role: session.admin?.role,
+    };
+    return next();
+  } catch (error) { return next(error); }
+};
+
+const requireAdmin = (roles: AdminRole[] = [AdminRole.SUPER_ADMIN, AdminRole.OPERATIONS, AdminRole.FINANCE, AdminRole.SUPPORT]): RequestHandler =>
+  (request, response, next) => {
+    const auth = (request as AuthRequest).auth;
+    if (!auth?.adminId || !auth.role || !roles.includes(auth.role)) {
+      return response.status(403).json({ error: "FORBIDDEN", message: "You do not have permission to perform this action." });
+    }
+    return next();
+  };
+
+app.get("/health", (_request, response) => response.status(200).json({
+  status: "ok", service: "taskora-api", environment: process.env.NODE_ENV ?? "development", timestamp: new Date().toISOString(),
+}));
+app.get("/api/v1", (_request, response) => response.json({ name: "Taskora API", version: "v1", status: "foundation" }));
+
+app.post("/api/v1/auth/register", authLimiter, asyncRoute(async (request, response) => {
+  const parsed = registerSchema.safeParse(request.body);
+  if (!parsed.success) return response.status(400).json({ error: "VALIDATION_ERROR", details: parsed.error.flatten() });
+  const existing = await prisma.user.findUnique({ where: { email: parsed.data.email } });
+  if (existing) return response.status(409).json({ error: "EMAIL_IN_USE", message: "An account with this email already exists." });
+  const token = issueToken();
+  const user = await prisma.user.create({
+    data: {
+      email: parsed.data.email,
+      fullName: parsed.data.fullName,
+      passwordHash: await bcrypt.hash(parsed.data.password, 12),
+      status: UserStatus.PENDING,
+      verificationToken: { create: { tokenHash: hash(token), expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000) } },
+    },
+    select: { id: true, email: true, fullName: true, status: true },
   });
-});
-
-app.get("/api/v1", (_request, response) => {
-  response.status(200).json({
-    name: "Taskora API",
-    version: "v1",
-    status: "foundation",
-    message: "Authentication and business endpoints are not enabled yet.",
+  response.status(201).json({
+    message: "Account created. Verify your email before signing in.",
+    user,
+    ...(process.env.NODE_ENV !== "production" ? { developmentVerificationToken: token } : {}),
   });
+}));
+
+app.post("/api/v1/auth/verify-email", authLimiter, asyncRoute(async (request, response) => {
+  const parsed = verifySchema.safeParse(request.body);
+  if (!parsed.success) return response.status(400).json({ error: "VALIDATION_ERROR" });
+  const record = await prisma.emailVerificationToken.findUnique({ where: { tokenHash: hash(parsed.data.token) } });
+  if (!record || record.expiresAt <= new Date()) return response.status(400).json({ error: "INVALID_OR_EXPIRED_TOKEN", message: "Request a new verification email." });
+  await prisma.$transaction([
+    prisma.user.update({ where: { id: record.userId }, data: { status: UserStatus.ACTIVE, emailVerifiedAt: new Date() } }),
+    prisma.emailVerificationToken.delete({ where: { id: record.id } }),
+  ]);
+  response.json({ message: "Email verified. You can now sign in." });
+}));
+
+app.post("/api/v1/auth/login", authLimiter, asyncRoute(async (request, response) => {
+  const parsed = loginSchema.safeParse(request.body);
+  if (!parsed.success) return response.status(400).json({ error: "VALIDATION_ERROR" });
+  const user = await prisma.user.findUnique({ where: { email: parsed.data.email } });
+  if (!user || !(await bcrypt.compare(parsed.data.password, user.passwordHash))) {
+    return response.status(401).json({ error: "INVALID_CREDENTIALS", message: "Email or password is incorrect." });
+  }
+  if (user.status !== UserStatus.ACTIVE) return response.status(403).json({ error: "EMAIL_NOT_VERIFIED", message: "Verify your email before signing in." });
+  await createSession(response, { userId: user.id });
+  response.json({ user: { id: user.id, email: user.email, fullName: user.fullName } });
+}));
+
+app.post("/api/v1/auth/admin/login", authLimiter, asyncRoute(async (request, response) => {
+  const parsed = loginSchema.safeParse(request.body);
+  if (!parsed.success) return response.status(400).json({ error: "VALIDATION_ERROR" });
+  const admin = await prisma.adminUser.findUnique({ where: { email: parsed.data.email } });
+  if (!admin || !admin.active || !(await bcrypt.compare(parsed.data.password, admin.passwordHash))) {
+    return response.status(401).json({ error: "INVALID_CREDENTIALS", message: "Administrator email or password is incorrect." });
+  }
+  await createSession(response, { adminId: admin.id });
+  response.json({ admin: { id: admin.id, email: admin.email, fullName: admin.fullName, role: admin.role } });
+}));
+
+app.post("/api/v1/auth/logout", requireSession, asyncRoute(async (request, response) => {
+  const rawToken = readCookie(request, sessionCookie);
+  if (rawToken) await prisma.session.deleteMany({ where: { tokenHash: hash(rawToken) } });
+  response.clearCookie(sessionCookie, { path: "/" });
+  response.status(204).end();
+}));
+
+app.get("/api/v1/admin/me", requireSession, requireAdmin(), asyncRoute(async (request, response) => {
+  const admin = await prisma.adminUser.findUnique({
+    where: { id: (request as AuthRequest).auth!.adminId! },
+    select: { id: true, email: true, fullName: true, role: true },
+  });
+  if (!admin) return response.status(401).json({ error: "UNAUTHENTICATED" });
+  response.json({ admin });
+}));
+
+app.get("/api/v1/admin/tasks", requireSession, requireAdmin([AdminRole.SUPER_ADMIN, AdminRole.OPERATIONS]), asyncRoute(async (_request, response) => {
+  const tasks = await prisma.task.findMany({
+    orderBy: { createdAt: "desc" }, take: 100,
+    include: { category: { select: { name: true } }, campaign: { select: { name: true, currency: true } } },
+  });
+  response.json({ tasks });
+}));
+
+app.post("/api/v1/admin/tasks", requireSession, requireAdmin([AdminRole.SUPER_ADMIN, AdminRole.OPERATIONS]), asyncRoute(async (request, response) => {
+  const parsed = createTaskSchema.safeParse(request.body);
+  if (!parsed.success) return response.status(400).json({ error: "VALIDATION_ERROR", details: parsed.error.flatten() });
+  const [campaign, category] = await Promise.all([
+    prisma.campaign.findUnique({ where: { id: parsed.data.campaignId } }),
+    prisma.taskCategory.findUnique({ where: { id: parsed.data.categoryId } }),
+  ]);
+  if (!campaign || !category) return response.status(404).json({ error: "CAMPAIGN_OR_CATEGORY_NOT_FOUND" });
+  const slugBase = parsed.data.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 90);
+  const task = await prisma.task.create({ data: {
+    ...parsed.data,
+    slug: `${slugBase}-${randomBytes(3).toString("hex")}`,
+    status: TaskStatus.DRAFT,
+  }});
+  response.status(201).json({ task });
+}));
+
+app.post("/api/v1/admin/tasks/:id/publish", requireSession, requireAdmin([AdminRole.SUPER_ADMIN, AdminRole.OPERATIONS]), asyncRoute(async (request, response) => {
+  const task = await prisma.task.findUnique({ where: { id: request.params.id } });
+  if (!task) return response.status(404).json({ error: "TASK_NOT_FOUND" });
+  if (task.status !== TaskStatus.DRAFT && task.status !== TaskStatus.PAUSED) {
+    return response.status(409).json({ error: "INVALID_TASK_STATE", message: "Only draft or paused tasks can be published." });
+  }
+  const reserve = BigInt(task.rewardPesewas) * BigInt(task.maxParticipants);
+  const published = await prisma.$transaction(async tx => {
+    const reserved = await tx.$executeRaw`UPDATE "Campaign"
+      SET "reservedPesewas" = "reservedPesewas" + ${reserve}
+      WHERE "id" = ${task.campaignId}
+        AND ("fundedPesewas" - "reservedPesewas") >= ${reserve}`;
+    if (reserved !== 1) throw new Error("CAMPAIGN_NOT_FUNDED");
+    return tx.task.update({ where: { id: task.id }, data: {
+      status: TaskStatus.PUBLISHED,
+      reservedBudgetPesewas: Number(reserve),
+      startsAt: task.startsAt ?? new Date(),
+    }});
+  }).catch(error => {
+    if (error instanceof Error && error.message === "CAMPAIGN_NOT_FUNDED") return null;
+    throw error;
+  });
+  if (!published) return response.status(409).json({ error: "INSUFFICIENT_CAMPAIGN_FUNDS", message: "This campaign does not have enough unreserved funds to cover every available reward." });
+  response.json({ task: published, reservedPesewas: reserve.toString() });
+}));
+
+app.get("/api/v1/tasks", asyncRoute(async (_request, response) => {
+  const tasks = await prisma.task.findMany({
+    where: { status: TaskStatus.PUBLISHED, OR: [{ endsAt: null }, { endsAt: { gt: new Date() } }] },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, title: true, slug: true, summary: true, rewardPesewas: true, estimatedMinutes: true, maxParticipants: true, publishedCount: true, endsAt: true, category: { select: { name: true } } },
+  });
+  response.json({ tasks });
+}));
+
+app.use((_request, response) => response.status(404).json({ error: "NOT_FOUND", message: "The requested API route does not exist." }));
+app.use((error: unknown, _request: Request, response: Response, _next: NextFunction) => {
+  console.error("Taskora API error", error);
+  response.status(500).json({ error: "INTERNAL_SERVER_ERROR", message: "Something went wrong. Please try again." });
 });
 
-app.use((_request, response) => {
-  response.status(404).json({ error: "NOT_FOUND", message: "The requested API route does not exist." });
-});
-
-app.listen(port, () => {
-  console.log(`Taskora API listening on port ${port}`);
-});
+const server = app.listen(port, () => console.log(`Taskora API listening on port ${port}`));
+async function shutdown() {
+  server.close();
+  await prisma.$disconnect();
+}
+process.on("SIGTERM", () => void shutdown());
+process.on("SIGINT", () => void shutdown());

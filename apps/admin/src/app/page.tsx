@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 
 const initialTasks = [
   { id: "TSK-1042", name: "Mobile app usability feedback", type: "App testing", reward: "GH₵18", submissions: 18, status: "Published" },
@@ -10,6 +11,15 @@ const initialTasks = [
 ];
 
 export default function AdminHome() {
+  const router = useRouter();
+  const [sessionReady, setSessionReady] = useState(false);
+  useEffect(() => {
+    const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+    fetch(`${api}/api/v1/admin/me`, { credentials: "include" })
+      .then(response => { if (!response.ok) throw new Error("Unauthenticated"); setSessionReady(true); })
+      .catch(() => router.replace("/login"));
+  }, [router]);
+  if (!sessionReady) return <main style={{minHeight:"100vh",display:"grid",placeItems:"center",color:"#718071",fontFamily:"sans-serif"}}>Checking secure admin session…</main>;
   const [active, setActive] = useState("Overview");
   const [tasks, setTasks] = useState(initialTasks);
   const [showCreate, setShowCreate] = useState(false);
