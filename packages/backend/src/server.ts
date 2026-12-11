@@ -352,7 +352,7 @@ app.post("/api/v1/admin/tasks/:id/publish", requireSession, requireAdmin([AdminR
     if (reserved !== 1) throw new Error("CAMPAIGN_NOT_FUNDED");
     return tx.task.update({ where: { id: task.id }, data: {
       status: TaskStatus.PUBLISHED,
-      reservedBudgetPesewas: Number(reserve),
+      reservedBudgetPesewas: reserve,
       startsAt: task.startsAt ?? new Date(),
     }});
   }).catch(error => {
@@ -360,7 +360,7 @@ app.post("/api/v1/admin/tasks/:id/publish", requireSession, requireAdmin([AdminR
     throw error;
   });
   if (!published) return response.status(409).json({ error: "INSUFFICIENT_CAMPAIGN_FUNDS", message: "This campaign does not have enough unreserved funds to cover every available reward." });
-  response.json({ task: published, reservedPesewas: reserve.toString() });
+  response.json({ task: { ...published, reservedBudgetPesewas: published.reservedBudgetPesewas.toString() }, reservedPesewas: reserve.toString() });
 }));
 
 app.get("/api/v1/tasks", asyncRoute(async (_request, response) => {
