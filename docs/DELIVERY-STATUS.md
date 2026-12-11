@@ -21,6 +21,8 @@
 - [x] Paystack Ghana mobile-money recipient registration (MTN, AirtelTigo and Telecel)
 - [x] Encrypted provider recipient codes; raw recipient phone numbers are not stored by Taskora
 - [x] Finance-initiated Paystack transfer submission with stable references
+- [x] Paystack live GHS balance check before payout initiation
+- [x] Finance recording of verified Paystack balance top-ups with bank-ledger checks
 - [x] Paystack OTP finalization workflow
 - [x] Timestamped webhook signature verification and legacy signature compatibility
 - [x] Idempotent success, failure and reversal ledger handling
