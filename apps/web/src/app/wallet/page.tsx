@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 
 type WalletTransaction = { id: string; side: "CREDIT" | "DEBIT"; amountPesewas: string; reference: string; description: string; sourceType: string; createdAt: string };
 type WalletData = { currency: string; availablePesewas: string; pendingPesewas: string; transactions: WalletTransaction[] };
-type Recipient = { id: string; recipientName: string; maskedPhone: string; telco: string; verifiedAt: string | null };
+type Recipient = { id: string; recipientName: string; maskedPhone: string; telco: string; };
 type Withdrawal = { id: string; amountPesewas: string; status: string; providerStatus?: string | null; requestedAt: string; recipient?: { recipientName: string; maskedPhone: string; telco: string } | null };
 const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 const money = (value: string) => new Intl.NumberFormat("en-GH", { style: "currency", currency: "GHS" }).format(Number(value) / 100);
