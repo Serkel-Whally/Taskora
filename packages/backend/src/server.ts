@@ -580,7 +580,7 @@ app.post("/api/v1/payout-recipients", requireSession, authLimiter, asyncRoute(as
     signal: AbortSignal.timeout(15000),
   });
   const providerResult = await providerResponse.json() as { status?: boolean; message?: string; data?: { recipient_code?: string; active?: boolean } };
-  if (!providerResponse.ok || !providerResult.status || !providerResult.data?.recipient_code) {
+  if (!providerResponse.ok || !providerResult.status || !providerResult.data?.recipient_code || providerResult.data.active === false) {
     return response.status(502).json({ error: "PAYOUT_RECIPIENT_PROVIDER_ERROR", message: "The payout provider could not register this recipient. Check the details or try again." });
   }
   const recipientCode = providerResult.data.recipient_code;
