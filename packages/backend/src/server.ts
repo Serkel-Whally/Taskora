@@ -61,6 +61,18 @@ const createTaskSchema = z.object({
   maxParticipants: z.number().int().min(1).max(100000),
   submissionSchema: z.record(z.string(), z.any()).default({}),
 }).strict();
+const submitSchema = z.object({
+  answers: z.record(z.string(), z.unknown()).optional(),
+  evidence: z.array(z.object({
+    type: z.enum(["url", "text", "file"]),
+    value: z.string().trim().min(1).max(2000),
+    label: z.string().trim().max(120).optional(),
+  }).strict()).max(10).optional(),
+}).strict().refine(value => value.answers !== undefined || (value.evidence?.length ?? 0) > 0, "Provide answers or evidence.");
+const reviewSchema = z.object({
+  decision: z.enum(["APPROVE", "REJECT"]),
+  reason: z.string().trim().min(5).max(1000).optional(),
+}).strict().refine(value => value.decision !== "REJECT" || Boolean(value.reason), "A rejection reason is required.");
 
 type AuthContext = { userId?: string; adminId?: string; role?: AdminRole };
 type AuthRequest = Request & { auth?: AuthContext };
@@ -370,6 +382,192 @@ app.get("/api/v1/tasks", asyncRoute(async (_request, response) => {
     select: { id: true, title: true, slug: true, summary: true, rewardPesewas: true, estimatedMinutes: true, maxParticipants: true, publishedCount: true, endsAt: true, category: { select: { name: true } } },
   });
   response.json({ tasks });
+}));
+
+
+/**
+ * Participants can only claim tasks published by Taskora administrators.
+ * Capacity is reserved with a conditional database update inside the same
+ * transaction as participation creation, so duplicate/concurrent claims roll back.
+ */
+app.get("/api/v1/my/tasks", requireSession, asyncRoute(async (request, response) => {
+  const userId = (request as AuthRequest).auth!.userId;
+  if (!userId) return response.status(403).json({ error: "PARTICIPANT_ACCOUNT_REQUIRED" });
+  const participations = await prisma.taskParticipation.findMany({
+    where: { userId },
+    orderBy: { startedAt: "desc" },
+    take: 100,
+    include: {
+      task: { select: {
+        id: true, title: true, slug: true, summary: true, rewardPesewas: true,
+        estimatedMinutes: true, status: true, endsAt: true,
+        category: { select: { name: true } },
+      }},
+      submission: { select: {
+        id: true, status: true, submittedAt: true, reviewedAt: true, rejectionReason: true,
+      }},
+    },
+  });
+  response.json({ tasks: participations });
+}));
+
+app.post("/api/v1/tasks/:id/participate", requireSession, asyncRoute(async (request, response) => {
+  const userId = (request as AuthRequest).auth!.userId;
+  if (!userId) return response.status(403).json({ error: "PARTICIPANT_ACCOUNT_REQUIRED" });
+  const taskId = Array.isArray(request.params.id) ? request.params.id[0] : request.params.id;
+  const now = new Date();
+  try {
+    const participation = await prisma.$transaction(async tx => {
+      // This conditional increment is the capacity lock. If another request
+      // claims the final slot first, this update affects zero rows.
+      const claimed = await tx.$executeRaw`UPDATE "Task"
+        SET "publishedCount" = "publishedCount" + 1
+        WHERE "id" = ${taskId}
+          AND "status" = 'PUBLISHED'
+          AND "publishedCount" < "maxParticipants"
+          AND ("startsAt" IS NULL OR "startsAt" <= ${now})
+          AND ("endsAt" IS NULL OR "endsAt" > ${now})`;
+      if (claimed !== 1) throw new Error("TASK_UNAVAILABLE");
+      const created = await tx.taskParticipation.create({
+        data: {
+          taskId,
+          userId,
+          submission: { create: { status: "IN_PROGRESS" } },
+        },
+        include: {
+          task: { select: { id: true, title: true, instructions: true, rewardPesewas: true, estimatedMinutes: true, submissionSchema: true, endsAt: true } },
+          submission: { select: { id: true, status: true } },
+        },
+      });
+      return created;
+    });
+    response.status(201).json({ participation });
+  } catch (error) {
+    if (error instanceof Error && error.message === "TASK_UNAVAILABLE") {
+      return response.status(409).json({ error: "TASK_UNAVAILABLE", message: "This task is not open, has expired, or has reached its participant limit." });
+    }
+    if (error instanceof Error && (error.message.includes("Unique constraint") || error.message.includes("P2002"))) {
+      return response.status(409).json({ error: "ALREADY_PARTICIPATING", message: "You have already claimed this task." });
+    }
+    throw error;
+  }
+}));
+
+app.post("/api/v1/participations/:id/submit", requireSession, asyncRoute(async (request, response) => {
+  const userId = (request as AuthRequest).auth!.userId;
+  if (!userId) return response.status(403).json({ error: "PARTICIPANT_ACCOUNT_REQUIRED" });
+  const parsed = submitSchema.safeParse(request.body);
+  if (!parsed.success) return response.status(400).json({ error: "VALIDATION_ERROR", details: parsed.error.flatten() });
+  const serialized = JSON.stringify({ answers: parsed.data.answers ?? {}, evidence: parsed.data.evidence ?? [] });
+  if (Buffer.byteLength(serialized, "utf8") > 20000) {
+    return response.status(413).json({ error: "SUBMISSION_TOO_LARGE", message: "Keep your submission under 20 KB. Uploads are not enabled yet." });
+  }
+  const participationId = Array.isArray(request.params.id) ? request.params.id[0] : request.params.id;
+  const participation = await prisma.taskParticipation.findFirst({
+    where: { id: participationId, userId },
+    include: { task: { select: { endsAt: true, status: true } }, submission: true },
+  });
+  if (!participation || !participation.submission) return response.status(404).json({ error: "PARTICIPATION_NOT_FOUND" });
+  if (participation.submission.status !== "IN_PROGRESS") {
+    return response.status(409).json({ error: "SUBMISSION_LOCKED", message: "This submission has already been submitted. Contact support if it needs to be reopened." });
+  }
+  if (participation.task.endsAt && participation.task.endsAt <= new Date()) {
+    return response.status(409).json({ error: "TASK_DEADLINE_PASSED" });
+  }
+  const submittedAt = new Date();
+  const result = await prisma.$transaction(async tx => {
+    const changed = await tx.submission.updateMany({
+      where: { id: participation.submission!.id, status: "IN_PROGRESS" },
+      data: {
+        status: "SUBMITTED",
+        answers: parsed.data.answers ?? undefined,
+        evidence: parsed.data.evidence ?? undefined,
+        submittedAt,
+      },
+    });
+    if (changed.count !== 1) throw new Error("SUBMISSION_ALREADY_FINALIZED");
+    await tx.taskParticipation.update({ where: { id: participationId }, data: { submittedAt } });
+    return tx.submission.findUniqueOrThrow({
+      where: { id: participation.submission!.id },
+      select: { id: true, status: true, submittedAt: true },
+    });
+  }).catch(error => {
+    if (error instanceof Error && error.message === "SUBMISSION_ALREADY_FINALIZED") return null;
+    throw error;
+  });
+  if (!result) return response.status(409).json({ error: "SUBMISSION_LOCKED" });
+  response.status(201).json({ message: "Your work has been submitted for review.", submission: result });
+}));
+
+/** Admin review is deliberately separate from reward settlement. */
+app.get("/api/v1/admin/submissions", requireSession, requireAdmin([AdminRole.SUPER_ADMIN, AdminRole.OPERATIONS, AdminRole.SUPPORT]), asyncRoute(async (request, response) => {
+  const status = typeof request.query.status === "string" ? request.query.status : undefined;
+  const allowedStatuses = ["SUBMITTED", "UNDER_REVIEW", "APPROVED", "REJECTED", "DISPUTED"];
+  if (status && !allowedStatuses.includes(status)) return response.status(400).json({ error: "INVALID_STATUS_FILTER" });
+  const submissions = await prisma.submission.findMany({
+    where: status ? { status: status as "SUBMITTED" | "UNDER_REVIEW" | "APPROVED" | "REJECTED" | "DISPUTED" } : { status: { in: ["SUBMITTED", "UNDER_REVIEW"] } },
+    orderBy: { submittedAt: "asc" },
+    take: 100,
+    include: {
+      participation: {
+        include: {
+          user: { select: { id: true, fullName: true, email: true } },
+          task: { select: { id: true, title: true, rewardPesewas: true, campaign: { select: { name: true } } } },
+        },
+      },
+      reviews: { orderBy: { createdAt: "desc" }, take: 5 },
+    },
+  });
+  response.json({ submissions });
+}));
+
+app.post("/api/v1/admin/submissions/:id/review", requireSession, requireAdmin([AdminRole.SUPER_ADMIN, AdminRole.OPERATIONS]), asyncRoute(async (request, response) => {
+  const parsed = reviewSchema.safeParse(request.body);
+  if (!parsed.success) return response.status(400).json({ error: "VALIDATION_ERROR", details: parsed.error.flatten() });
+  const submissionId = Array.isArray(request.params.id) ? request.params.id[0] : request.params.id;
+  const adminId = (request as AuthRequest).auth!.adminId!;
+  const decisionStatus = parsed.data.decision === "APPROVE" ? "APPROVED" : "REJECTED";
+  const result = await prisma.$transaction(async tx => {
+    const submission = await tx.submission.findUnique({
+      where: { id: submissionId },
+      include: { participation: { include: { task: true } } },
+    });
+    if (!submission) return { kind: "NOT_FOUND" as const };
+    if (!["SUBMITTED", "UNDER_REVIEW"].includes(submission.status)) return { kind: "INVALID_STATE" as const };
+    const changed = await tx.submission.updateMany({
+      where: { id: submissionId, status: { in: ["SUBMITTED", "UNDER_REVIEW"] } },
+      data: {
+        status: decisionStatus,
+        reviewedAt: new Date(),
+        reviewedById: adminId,
+        rejectionReason: parsed.data.decision === "REJECT" ? parsed.data.reason : null,
+        rewardPesewas: parsed.data.decision === "APPROVE" ? submission.participation.task.rewardPesewas : null,
+      },
+    });
+    if (changed.count !== 1) return { kind: "INVALID_STATE" as const };
+    await tx.submissionReview.create({ data: {
+      submissionId,
+      adminId,
+      decision: parsed.data.decision,
+      reason: parsed.data.reason,
+    }});
+    await tx.auditLog.create({ data: {
+      adminId,
+      action: parsed.data.decision === "APPROVE" ? "SUBMISSION_APPROVED" : "SUBMISSION_REJECTED",
+      entityType: "Submission",
+      entityId: submissionId,
+      metadata: { reason: parsed.data.reason ?? null, rewardPesewas: parsed.data.decision === "APPROVE" ? submission.participation.task.rewardPesewas : null },
+    }});
+    return { kind: "UPDATED" as const, status: decisionStatus };
+  });
+  if (result.kind === "NOT_FOUND") return response.status(404).json({ error: "SUBMISSION_NOT_FOUND" });
+  if (result.kind === "INVALID_STATE") return response.status(409).json({ error: "SUBMISSION_NOT_REVIEWABLE", message: "Only submitted or under-review work can be reviewed." });
+  response.json({
+    message: result.status === "APPROVED"
+      ? "Submission approved. Reward settlement is not automatic and is not enabled yet."
+      : "Submission rejected. The participant can see the recorded reason.",
+    submission: { id: submissionId, status: result.status },
+  });
 }));
 
 app.use((_request, response) => response.status(404).json({ error: "NOT_FOUND", message: "The requested API route does not exist." }));
