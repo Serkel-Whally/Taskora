@@ -512,13 +512,18 @@ app.get("/api/v1/wallet", requireSession, asyncRoute(async (request, response) =
   if (!userId) return response.status(403).json({ error: "PARTICIPANT_ACCOUNT_REQUIRED" });
   const account = await prisma.ledgerAccount.findUnique({ where: { code: `PARTICIPANT_AVAILABLE_GHS:${userId}` } });
   if (!account) return response.json({ currency: "GHS", availablePesewas: "0", pendingPesewas: "0", transactions: [] });
-  const entries = await prisma.ledgerEntry.findMany({
-    where: { accountId: account.id },
-    orderBy: { createdAt: "desc" },
-    take: 100,
-    include: { transaction: { select: { reference: true, description: true, sourceType: true, sourceId: true, createdAt: true } } },
-  });
-  const balance = entries.reduce((total, entry) => total + (entry.side === "CREDIT" ? entry.amountPesewas : -entry.amountPesewas), 0n);
+  const [entries, totals] = await Promise.all([
+    prisma.ledgerEntry.findMany({
+      where: { accountId: account.id },
+      orderBy: { createdAt: "desc" },
+      take: 100,
+      include: { transaction: { select: { reference: true, description: true, sourceType: true, sourceId: true, createdAt: true } } },
+    }),
+    prisma.ledgerEntry.groupBy({ by: ["side"], where: { accountId: account.id }, _sum: { amountPesewas: true } }),
+  ]);
+  const credits = totals.find(item => item.side === "CREDIT")?._sum.amountPesewas ?? 0n;
+  const debits = totals.find(item => item.side === "DEBIT")?._sum.amountPesewas ?? 0n;
+  const balance = credits - debits;
   response.json({
     currency: "GHS",
     availablePesewas: balance.toString(),
@@ -532,6 +537,20 @@ app.get("/api/v1/wallet", requireSession, asyncRoute(async (request, response) =
 }));
 
 /** Requesting a withdrawal reserves funds in the ledger; it never initiates or confirms a payout. */
+app.get("/api/v1/admin/withdrawals", requireSession, requireAdmin([AdminRole.SUPER_ADMIN, AdminRole.FINANCE]), asyncRoute(async (_request, response) => {
+  const withdrawals = await prisma.withdrawalRequest.findMany({
+    orderBy: { requestedAt: "asc" }, take: 100,
+    include: { user: { select: { id: true, fullName: true, email: true } } },
+  });
+  response.json({ withdrawals: withdrawals.map(item => ({
+    id: item.id, amountPesewas: item.amountPesewas.toString(), currency: item.currency,
+    status: item.status, destinationType: item.destinationType,
+    requestedAt: item.requestedAt, processedAt: item.processedAt,
+    user: item.user,
+    providerReference: item.providerReference,
+  })) });
+}));
+
 app.post("/api/v1/withdrawals", requireSession, asyncRoute(async (request, response) => {
   const userId = (request as AuthRequest).auth!.userId;
   if (!userId) return response.status(403).json({ error: "PARTICIPANT_ACCOUNT_REQUIRED" });
