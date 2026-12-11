@@ -381,7 +381,7 @@ app.get("/api/v1/tasks", asyncRoute(async (_request, response) => {
     orderBy: { createdAt: "desc" },
     select: { id: true, title: true, slug: true, summary: true, rewardPesewas: true, estimatedMinutes: true, maxParticipants: true, publishedCount: true, endsAt: true, category: { select: { name: true } } },
   });
-  response.json({ tasks });
+  response.json({ tasks: tasks.filter(task => task.publishedCount < task.maxParticipants) });
 }));
 
 
