@@ -81,6 +81,13 @@ const withdrawalSchema = z.object({
 }).strict();
 const transferOtpSchema = z.object({ otp: z.string().regex(/^[0-9]{4,8}$/) }).strict();
 const withdrawalCancelSchema = z.object({ reason: z.string().trim().min(5).max(500) }).strict();
+const paystackTopupSchema = z.object({
+  amountPesewas: z.number().int().positive().max(1000000000000),
+  providerReference: z.string().trim().min(6).max(120),
+  evidenceUrl: z.string().url().refine(value => value.startsWith("https://"), "Evidence URL must use HTTPS."),
+  note: z.string().trim().min(10).max(1000),
+}).strict();
+
 const reviewSchema = z.object({
   decision: z.enum(["APPROVE", "REJECT"]),
   reason: z.string().trim().min(5).max(1000).optional(),
@@ -626,6 +633,82 @@ app.get("/api/v1/wallet", requireSession, asyncRoute(async (request, response) =
 }));
 
 /** Requesting a withdrawal reserves funds in the ledger; it never initiates or confirms a payout. */
+app.get("/api/v1/admin/paystack-balance", requireSession, requireAdmin([AdminRole.SUPER_ADMIN, AdminRole.FINANCE]), asyncRoute(async (_request, response) => {
+  const secret = process.env.PAYSTACK_SECRET_KEY;
+  if (!secret) return response.status(503).json({ error: "PAYSTACK_NOT_CONFIGURED" });
+  const [providerResponse, account] = await Promise.all([
+    fetch("https://api.paystack.co/balance", { headers: { Authorization: `Bearer ${secret}` }, signal: AbortSignal.timeout(15000) }),
+    prisma.ledgerAccount.findUnique({ where: { code: "PAYSTACK_DISBURSEMENT_BALANCE_GHS" } }),
+  ]);
+  const providerResult = await providerResponse.json() as { status?: boolean; data?: Array<{ currency?: string; balance?: number }> };
+  if (!providerResponse.ok || !providerResult.status) return response.status(502).json({ error: "PAYSTACK_BALANCE_UNAVAILABLE" });
+  const providerBalance = BigInt(providerResult.data?.find(item => item.currency === "GHS")?.balance ?? 0);
+  const entries = account ? await prisma.ledgerEntry.findMany({ where: { accountId: account.id } }) : [];
+  const ledgerBalance = entries.reduce((total, entry) => total + (entry.side === "DEBIT" ? entry.amountPesewas : -entry.amountPesewas), 0n);
+  response.json({ currency: "GHS", providerBalancePesewas: providerBalance.toString(), ledgerBalancePesewas: ledgerBalance.toString(), differencePesewas: (providerBalance - ledgerBalance).toString() });
+}));
+
+app.post("/api/v1/admin/paystack-balance/topups", requireSession, requireAdmin([AdminRole.SUPER_ADMIN, AdminRole.FINANCE]), asyncRoute(async (request, response) => {
+  const parsed = paystackTopupSchema.safeParse(request.body);
+  if (!parsed.success) return response.status(400).json({ error: "VALIDATION_ERROR", details: parsed.error.flatten() });
+  const secret = process.env.PAYSTACK_SECRET_KEY;
+  if (!secret) return response.status(503).json({ error: "PAYSTACK_NOT_CONFIGURED" });
+  const providerReference = `PAYSTACK_TOPUP:${parsed.data.providerReference}`;
+  if (await prisma.paymentRecord.findUnique({ where: { providerReference } })) return response.status(409).json({ error: "TOPUP_ALREADY_RECORDED" });
+  const providerResponse = await fetch("https://api.paystack.co/balance", { headers: { Authorization: `Bearer ${secret}` }, signal: AbortSignal.timeout(15000) });
+  const providerResult = await providerResponse.json() as { status?: boolean; data?: Array<{ currency?: string; balance?: number }> };
+  if (!providerResponse.ok || !providerResult.status) return response.status(502).json({ error: "PAYSTACK_BALANCE_UNAVAILABLE" });
+  const providerBalance = BigInt(providerResult.data?.find(item => item.currency === "GHS")?.balance ?? 0);
+  const amount = BigInt(parsed.data.amountPesewas);
+  try {
+    await prisma.$transaction(async tx => {
+      const paystack = await tx.ledgerAccount.upsert({
+        where: { code: "PAYSTACK_DISBURSEMENT_BALANCE_GHS" },
+        create: { code: "PAYSTACK_DISBURSEMENT_BALANCE_GHS", name: "Paystack disbursement balance", type: "ASSET", currency: "GHS" },
+        update: {},
+      });
+      const bank = await tx.ledgerAccount.findUnique({ where: { code: "TASKORA_BANK_SETTLEMENT_GHS" } });
+      if (!bank) throw new Error("BANK_SETTLEMENT_ACCOUNT_MISSING");
+      const [paystackEntries, bankEntries] = await Promise.all([
+        tx.ledgerEntry.findMany({ where: { accountId: paystack.id } }),
+        tx.ledgerEntry.findMany({ where: { accountId: bank.id } }),
+      ]);
+      const paystackLedger = paystackEntries.reduce((total, entry) => total + (entry.side === "DEBIT" ? entry.amountPesewas : -entry.amountPesewas), 0n);
+      const bankLedger = bankEntries.reduce((total, entry) => total + (entry.side === "DEBIT" ? entry.amountPesewas : -entry.amountPesewas), 0n);
+      if (providerBalance < paystackLedger + amount) throw new Error("PROVIDER_TOPUP_NOT_VISIBLE");
+      if (bankLedger < amount) throw new Error("BANK_LEDGER_FUNDS_INSUFFICIENT");
+      await tx.ledgerTransaction.create({ data: {
+        reference: `PST-TOPUP-${parsed.data.providerReference}`,
+        description: "Finance-recorded transfer from bank settlement to Paystack disbursement balance",
+        idempotencyKey: `paystack-balance-topup:${parsed.data.providerReference}`,
+        sourceType: "PAYSTACK_BALANCE_TOPUP", sourceId: parsed.data.providerReference,
+        entries: { create: [
+          { accountId: paystack.id, side: "DEBIT", amountPesewas: amount },
+          { accountId: bank.id, side: "CREDIT", amountPesewas: amount },
+        ] },
+      }});
+      await tx.paymentRecord.create({ data: {
+        provider: "PAYSTACK", providerReference, eventType: "DISBURSEMENT_BALANCE_TOPUP_RECORDED",
+        amountPesewas: amount, currency: "GHS", verified: true,
+        payload: { externalReference: parsed.data.providerReference, evidenceUrl: parsed.data.evidenceUrl, note: parsed.data.note, verifiedByAdminId: (request as AuthRequest).auth!.adminId! },
+        processedAt: new Date(),
+      }});
+      await tx.auditLog.create({ data: {
+        adminId: (request as AuthRequest).auth!.adminId!, action: "PAYSTACK_BALANCE_TOPUP_RECORDED",
+        entityType: "PaystackBalance", entityId: parsed.data.providerReference,
+        metadata: { amountPesewas: amount.toString(), evidenceUrl: parsed.data.evidenceUrl, note: parsed.data.note },
+      }});
+    }, { isolationLevel: "Serializable" });
+  } catch (error) {
+    if (error instanceof Error && error.message === "PROVIDER_TOPUP_NOT_VISIBLE") return response.status(409).json({ error: "PROVIDER_TOPUP_NOT_VISIBLE", message: "The Paystack GHS balance does not yet reflect this top-up. Reconcile the provider balance before recording it." });
+    if (error instanceof Error && error.message === "BANK_LEDGER_FUNDS_INSUFFICIENT") return response.status(409).json({ error: "BANK_LEDGER_FUNDS_INSUFFICIENT", message: "The Taskora bank-settlement ledger balance does not cover this transfer." });
+    if (error instanceof Error && error.message === "BANK_SETTLEMENT_ACCOUNT_MISSING") return response.status(409).json({ error: "BANK_SETTLEMENT_ACCOUNT_MISSING" });
+    if (error instanceof Error && error.message.includes("P2002")) return response.status(409).json({ error: "TOPUP_ALREADY_RECORDED" });
+    throw error;
+  }
+  response.status(201).json({ message: "Paystack balance top-up recorded after provider-balance and bank-ledger checks." });
+}));
+
 app.get("/api/v1/admin/withdrawals", requireSession, requireAdmin([AdminRole.SUPER_ADMIN, AdminRole.FINANCE]), asyncRoute(async (_request, response) => {
   const withdrawals = await prisma.withdrawalRequest.findMany({
     orderBy: { requestedAt: "asc" }, take: 100,
