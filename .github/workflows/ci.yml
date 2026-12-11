@@ -18,6 +18,8 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install
+      - name: Generate Prisma client
+        run: npm run db:generate
       - name: Typecheck workspaces
         run: npm run typecheck
       - name: Build applications and API
