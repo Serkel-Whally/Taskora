@@ -52,7 +52,7 @@ export default function Home() {
         <nav className="desktop-nav" aria-label="Main navigation">
           <a className="nav-active" href="#explore">Explore tasks</a><a href="#how-it-works">How it works</a><a href="#trust">Why Taskora</a>
         </nav>
-        <div className="top-actions"><a className="login-link" href="#sign-in">Log in</a><a className="button button-dark button-small" href="#get-started">Get started <span>↗</span></a></div>
+        <div className="top-actions"><a className="login-link" href="/login">Log in</a><a className="button button-dark button-small" href="/register">Get started <span>↗</span></a></div>
       </header>
 
       <section className="hero">
