@@ -57,6 +57,7 @@ Admin decisions are persisted in the submission, review history, and audit log. 
 | GET | `/admin/withdrawals` | Super admin, finance | List requests and masked recipient details |
 | POST | `/admin/withdrawals/:id/initiate` | Super admin, finance | Submit a reserved request to Paystack or reconcile the same stable transfer reference after an uncertain response |
 | POST | `/admin/withdrawals/:id/finalize` | Super admin, finance | Submit the business transfer OTP when Paystack requires it |
+| POST | `/admin/withdrawals/:id/cancel` | Super admin, finance | Cancel an unsubmitted request and return reserved funds to the participant |
 | POST | `/webhooks/paystack` | Paystack signed webhook | Verify transfer events and reconcile final payout state |
 
 The ledger uses integer pesewas and balanced debit/credit entries. Campaign funding and approved task rewards are recorded against campaign-funds liabilities. Wallet balances are calculated from the full ledger, not a mutable balance field.
