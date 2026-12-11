@@ -74,7 +74,7 @@ const withdrawalSchema = z.object({
   destinationType: z.enum(["MOBILE_MONEY"]),
   // This must be an opaque recipient token issued by a future verified payout-provider setup.
   // Raw mobile-money numbers and bank details must never be stored here.
-  destinationToken: z.string().trim().min(8).max(180),
+  destinationToken: z.string().trim().regex(/^(?=.*[A-Za-z])[A-Za-z0-9:_-]{8,180}$/, "Use a provider-issued opaque recipient token, not a phone number."),
 }).strict();
 const reviewSchema = z.object({
   decision: z.enum(["APPROVE", "REJECT"]),
@@ -584,7 +584,7 @@ app.post("/api/v1/withdrawals", requireSession, asyncRoute(async (request, respo
     const result = await prisma.$transaction(async tx => {
       const existing = await tx.withdrawalRequest.findUnique({ where: { idempotencyKey } });
       if (existing) {
-        if (existing.userId !== userId) throw new Error("IDEMPOTENCY_CONFLICT");
+        if (existing.userId !== userId || existing.amountPesewas !== BigInt(parsed.data.amountPesewas) || existing.destinationType !== parsed.data.destinationType || existing.destinationToken !== parsed.data.destinationToken) throw new Error("IDEMPOTENCY_CONFLICT");
         return { existing: true, withdrawal: existing };
       }
       const available = await tx.ledgerAccount.findUnique({ where: { code: `PARTICIPANT_AVAILABLE_GHS:${userId}` } });
