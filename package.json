@@ -2,7 +2,10 @@
   "name": "taskora",
   "version": "0.1.0",
   "private": true,
-  "workspaces": ["apps/*", "packages/*"],
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
     "dev": "npm run dev --workspace @taskora/web",
     "dev:admin": "npm run dev --workspace @taskora/admin",
@@ -14,7 +17,10 @@
     "lint": "npm run lint --workspace @taskora/web && npm run lint --workspace @taskora/admin",
     "typecheck": "npm run typecheck --workspace @taskora/web && npm run typecheck --workspace @taskora/admin && npm run typecheck --workspace @taskora/backend",
     "db:generate": "npm run generate --workspace @taskora/database",
-    "db:validate": "npm run validate --workspace @taskora/database"
+    "db:validate": "npm run validate --workspace @taskora/database",
+    "db:seed": "npm run seed --workspace @taskora/database"
   },
-  "engines": { "node": ">=20.9.0" }
+  "engines": {
+    "node": ">=20.9.0"
+  }
 }
