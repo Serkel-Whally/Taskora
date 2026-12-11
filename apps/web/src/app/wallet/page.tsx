@@ -101,7 +101,7 @@ export default function WalletPage() {
 
         <section style={panel}>
           <h2 style={{ fontSize: 18, marginTop: 0 }}>Mobile-money recipients</h2>
-          <p style={{ color: "#68736b", lineHeight: 1.6 }}>Add a mobile-money account in your name. Taskora sends the number to Paystack for recipient registration and stores only masked details and an encrypted provider token.</p>
+          <p style={{ color: "#68736b", lineHeight: 1.6 }}>Add the mobile-money account you want to receive payouts. Enter the account-holder name exactly as registered with the network. Taskora sends the number to Paystack for recipient registration and stores only masked details and an encrypted provider token.</p>
           {recipients.map(item => <div key={item.id} style={{ borderTop: "1px solid #edf0eb", padding: "12px 0", display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}><span><b>{item.recipientName}</b><small style={{ display: "block", color: "#7b857d", marginTop: 4 }}>{item.telco} · {item.maskedPhone}</small></span><span style={{ color: "#247348", fontSize: 12 }}>Registered</span></div>)}
           <form onSubmit={addRecipient} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(180px,1fr))", gap: 12, marginTop: 14 }}>
             <label style={{ fontSize: 12, fontWeight: 700 }}>Recipient name<input required minLength={2} maxLength={100} value={recipientName} onChange={event => setRecipientName(event.target.value)} placeholder="Name on mobile wallet" style={{ ...field, marginTop: 7 }} /></label>
