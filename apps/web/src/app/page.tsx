@@ -16,24 +16,28 @@ type Task = {
   featured?: boolean;
 };
 
-const sampleTasks: Task[] = [
-  { id: 1, title: "Help us improve a new mobile app", category: "App testing", description: "Explore a prototype and tell us what feels clear, confusing, or missing.", reward: 18, minutes: 12, difficulty: "Easy", slots: 24, icon: "✳", tone: "lavender", featured: true },
-  { id: 2, title: "Everyday shopping habits survey", category: "Surveys", description: "Share how you discover and choose everyday products in Ghana.", reward: 8, minutes: 6, difficulty: "Easy", slots: 80, icon: "▤", tone: "mint" },
-  { id: 3, title: "Review a website experience", category: "Website testing", description: "Try a short website journey and give honest usability feedback.", reward: 25, minutes: 18, difficulty: "Medium", slots: 12, icon: "⌘", tone: "peach" },
-  { id: 4, title: "Categorise local food products", category: "Data tasks", description: "Sort a small collection of product names into the right categories.", reward: 12, minutes: 10, difficulty: "Easy", slots: 45, icon: "▦", tone: "blue" },
-  { id: 5, title: "Student study routines research", category: "Research", description: "Tell a research team about your study habits and learning tools.", reward: 15, minutes: 10, difficulty: "Easy", slots: 30, icon: "⌁", tone: "yellow" }
-];
-
 const categories = ["All tasks", "Surveys", "App testing", "Website testing", "Data tasks", "Research"];
 
 function formatMoney(value: number) {
   return new Intl.NumberFormat("en-GH", { style: "currency", currency: "GHS", maximumFractionDigits: 0 }).format(value);
 }
 
-export default function Home() {\n  const [tasks, setTasks] = useState<Task[]>([]);\n  const [loadingTasks, setLoadingTasks] = useState(true);\n  const [taskError, setTaskError] = useState("");\n  const [claiming, setClaiming] = useState(false);\n  const [claimMessage, setClaimMessage] = useState("");\n  useEffect(() => {\n    const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";\n    fetch(`${api}/api/v1/tasks`)\n      .then(async response => { if (!response.ok) throw new Error("Could not load live tasks."); const result = await response.json(); setTasks((result.tasks ?? []).map((item: any) => ({ id: item.id, title: item.title, category: item.category?.name ?? "Other", description: item.summary, reward: item.rewardPesewas / 100, minutes: item.estimatedMinutes, difficulty: item.estimatedMinutes > 15 ? "Medium" : "Easy", slots: Math.max(0, item.maxParticipants - item.publishedCount), icon: "✳", tone: "lavender" }))); })\n      .catch(() => setTaskError("Live opportunities are temporarily unavailable. Please try again shortly."))\n      .finally(() => setLoadingTasks(false));\n  }, []);
+export default function Home() {
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [loadingTasks, setLoadingTasks] = useState(true);
+  const [taskError, setTaskError] = useState("");
+  const [claiming, setClaiming] = useState(false);
+  const [claimMessage, setClaimMessage] = useState("");
+  useEffect(() => {
+    const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+    fetch(`${api}/api/v1/tasks`)
+      .then(async response => { if (!response.ok) throw new Error("Could not load live tasks."); const result = await response.json(); setTasks((result.tasks ?? []).map((item: any) => ({ id: item.id, title: item.title, category: item.category?.name ?? "Other", description: item.summary, reward: item.rewardPesewas / 100, minutes: item.estimatedMinutes, difficulty: item.estimatedMinutes > 15 ? "Medium" : "Easy", slots: Math.max(0, item.maxParticipants - item.publishedCount), icon: "✳", tone: "lavender" }))); })
+      .catch(() => setTaskError("Live opportunities are temporarily unavailable. Please try again shortly."))
+      .finally(() => setLoadingTasks(false));
+  }, []);
   const [category, setCategory] = useState("All tasks");
   const [query, setQuery] = useState("");
-  const [saved, setSaved] = useState<number[]>([]);
+  const [saved, setSaved] = useState<string[]>([]);
   const [selected, setSelected] = useState<Task | null>(null);
 
   const filtered = useMemo(() => tasks.filter(task =>
@@ -41,7 +45,19 @@ export default function Home() {\n  const [tasks, setTasks] = useState<Task[]>([
     (task.title + " " + task.description + " " + task.category).toLowerCase().includes(query.toLowerCase())
   ), [category, query]);
 
-  async function claimTask(task: Task) {\n    setClaiming(true); setClaimMessage("");\n    const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";\n    try {\n      const response = await fetch(`${api}/api/v1/tasks/${task.id}/participate`, { method: "POST", credentials: "include" });\n      const result = await response.json().catch(() => ({}));\n      if (response.status === 401) { window.location.href = `/login?next=${encodeURIComponent("/my-tasks")}`; return; }\n      if (!response.ok) throw new Error(result.message ?? "This task could not be claimed.");\n      window.location.href = "/my-tasks";\n    } catch (error) { setClaimMessage(error instanceof Error ? error.message : "Please try again."); setClaiming(false); }\n  }\n\n  function toggleSaved(id: string) {
+  async function claimTask(task: Task) {
+    setClaiming(true); setClaimMessage("");
+    const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+    try {
+      const response = await fetch(`${api}/api/v1/tasks/${task.id}/participate`, { method: "POST", credentials: "include" });
+      const result = await response.json().catch(() => ({}));
+      if (response.status === 401) { window.location.href = `/login?next=${encodeURIComponent("/my-tasks")}`; return; }
+      if (!response.ok) throw new Error(result.message ?? "This task could not be claimed.");
+      window.location.href = "/my-tasks";
+    } catch (error) { setClaimMessage(error instanceof Error ? error.message : "Please try again."); setClaiming(false); }
+  }
+
+  function toggleSaved(id: string) {
     setSaved(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
   }
 
@@ -85,7 +101,9 @@ export default function Home() {\n  const [tasks, setTasks] = useState<Task[]>([
         <div className="section-heading"><div><div className="eyebrow">FIND YOUR NEXT TASK</div><h2>Small tasks. <span>Real rewards.</span></h2><p>Choose something that fits your time, interests, and skills.</p></div><a className="view-all" href="#explore">Browse opportunities <span>↗</span></a></div>
         <div className="task-toolbar"><div className="category-list" role="group" aria-label="Filter tasks by category">{categories.map(item => <button key={item} onClick={() => setCategory(item)} className={category === item ? "category-chip selected" : "category-chip"}>{item}</button>)}</div><label className="search-box"><span>⌕</span><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search tasks..." aria-label="Search tasks" /><kbd>/</kbd></label></div>
         <div className="task-grid">
-          {loadingTasks && <div className="empty-state"><p>Loading available opportunities…</p></div>}\n        {!loadingTasks && taskError && <div className="empty-state"><h3>Tasks unavailable</h3><p>{taskError}</p></div>}\n        {!loadingTasks && !taskError && filtered.map(task => <article className="task-card" key={task.id}>
+          {loadingTasks && <div className="empty-state"><p>Loading available opportunities…</p></div>}
+        {!loadingTasks && taskError && <div className="empty-state"><h3>Tasks unavailable</h3><p>{taskError}</p></div>}
+        {!loadingTasks && !taskError && filtered.map(task => <article className="task-card" key={task.id}>
             <div className="task-card-top"><span className={`task-icon ${task.tone}`}>{task.icon}</span><button className={saved.includes(task.id) ? "save-button is-saved" : "save-button"} onClick={() => toggleSaved(task.id)} aria-label={saved.includes(task.id) ? "Remove saved task" : "Save task"}>{saved.includes(task.id) ? "♥" : "♡"}</button></div>
             <div className="task-meta"><span>{task.category}</span><span className="meta-dot">·</span><span>{task.minutes} min</span></div>
             <h3>{task.title}</h3><p className="task-description">{task.description}</p>
