@@ -69,6 +69,13 @@ const submitSchema = z.object({
     label: z.string().trim().max(120).optional(),
   }).strict()).max(10).optional(),
 }).strict().refine(value => value.answers !== undefined || (value.evidence?.length ?? 0) > 0, "Provide answers or evidence.");
+const withdrawalSchema = z.object({
+  amountPesewas: z.number().int().min(1000).max(100000000),
+  destinationType: z.enum(["MOBILE_MONEY"]),
+  // This must be an opaque recipient token issued by a future verified payout-provider setup.
+  // Raw mobile-money numbers and bank details must never be stored here.
+  destinationToken: z.string().trim().min(8).max(180),
+}).strict();
 const reviewSchema = z.object({
   decision: z.enum(["APPROVE", "REJECT"]),
   reason: z.string().trim().min(5).max(1000).optional(),
@@ -499,6 +506,88 @@ app.post("/api/v1/participations/:id/submit", requireSession, asyncRoute(async (
   response.status(201).json({ message: "Your work has been submitted for review.", submission: result });
 }));
 
+/** Wallet figures are derived from immutable ledger entries, never a mutable balance column. */
+app.get("/api/v1/wallet", requireSession, asyncRoute(async (request, response) => {
+  const userId = (request as AuthRequest).auth!.userId;
+  if (!userId) return response.status(403).json({ error: "PARTICIPANT_ACCOUNT_REQUIRED" });
+  const account = await prisma.ledgerAccount.findUnique({ where: { code: `PARTICIPANT_AVAILABLE_GHS:${userId}` } });
+  if (!account) return response.json({ currency: "GHS", availablePesewas: "0", pendingPesewas: "0", transactions: [] });
+  const entries = await prisma.ledgerEntry.findMany({
+    where: { accountId: account.id },
+    orderBy: { createdAt: "desc" },
+    take: 100,
+    include: { transaction: { select: { reference: true, description: true, sourceType: true, sourceId: true, createdAt: true } } },
+  });
+  const balance = entries.reduce((total, entry) => total + (entry.side === "CREDIT" ? entry.amountPesewas : -entry.amountPesewas), 0n);
+  response.json({
+    currency: "GHS",
+    availablePesewas: balance.toString(),
+    pendingPesewas: "0",
+    transactions: entries.map(entry => ({
+      id: entry.id, side: entry.side, amountPesewas: entry.amountPesewas.toString(),
+      reference: entry.transaction.reference, description: entry.transaction.description,
+      sourceType: entry.transaction.sourceType, createdAt: entry.createdAt,
+    })),
+  });
+}));
+
+/** Requesting a withdrawal reserves funds in the ledger; it never initiates or confirms a payout. */
+app.post("/api/v1/withdrawals", requireSession, asyncRoute(async (request, response) => {
+  const userId = (request as AuthRequest).auth!.userId;
+  if (!userId) return response.status(403).json({ error: "PARTICIPANT_ACCOUNT_REQUIRED" });
+  const parsed = withdrawalSchema.safeParse(request.body);
+  if (!parsed.success) return response.status(400).json({ error: "VALIDATION_ERROR", details: parsed.error.flatten() });
+  const idempotencyKey = request.header("Idempotency-Key");
+  if (!idempotencyKey || !/^[A-Za-z0-9:_-]{12,120}$/.test(idempotencyKey)) {
+    return response.status(400).json({ error: "IDEMPOTENCY_KEY_REQUIRED", message: "Provide a unique Idempotency-Key header." });
+  }
+  try {
+    const result = await prisma.$transaction(async tx => {
+      const existing = await tx.withdrawalRequest.findUnique({ where: { idempotencyKey } });
+      if (existing) {
+        if (existing.userId !== userId) throw new Error("IDEMPOTENCY_CONFLICT");
+        return { existing: true, withdrawal: existing };
+      }
+      const available = await tx.ledgerAccount.findUnique({ where: { code: `PARTICIPANT_AVAILABLE_GHS:${userId}` } });
+      if (!available) throw new Error("INSUFFICIENT_AVAILABLE_BALANCE");
+      const entries = await tx.ledgerEntry.findMany({ where: { accountId: available.id } });
+      const balance = entries.reduce((total, entry) => total + (entry.side === "CREDIT" ? entry.amountPesewas : -entry.amountPesewas), 0n);
+      const amount = BigInt(parsed.data.amountPesewas);
+      if (balance < amount) throw new Error("INSUFFICIENT_AVAILABLE_BALANCE");
+      const reserved = await tx.ledgerAccount.upsert({
+        where: { code: "WITHDRAWALS_PAYABLE_GHS" },
+        create: { code: "WITHDRAWALS_PAYABLE_GHS", name: "Participant withdrawals payable", type: "LIABILITY", currency: "GHS" },
+        update: {},
+      });
+      const withdrawal = await tx.withdrawalRequest.create({ data: {
+        userId, amountPesewas: amount, destinationType: parsed.data.destinationType,
+        destinationToken: parsed.data.destinationToken, idempotencyKey, status: "REQUESTED",
+      }});
+      const ledger = await tx.ledgerTransaction.create({ data: {
+        reference: `WDR-${withdrawal.id}`, description: "Participant withdrawal requested; funds reserved pending verification",
+        idempotencyKey: `withdrawal-request:${withdrawal.id}`, sourceType: "WITHDRAWAL", sourceId: withdrawal.id,
+        entries: { create: [
+          { accountId: available.id, side: "DEBIT", amountPesewas: amount },
+          { accountId: reserved.id, side: "CREDIT", amountPesewas: amount },
+        ] },
+      }});
+      return { existing: false, withdrawal, ledgerReference: ledger.reference };
+    }, { isolationLevel: "Serializable" });
+    response.status(result.existing ? 200 : 201).json({
+      message: result.existing ? "This withdrawal request was already received." : "Withdrawal request received. Funds are reserved while the request is reviewed; no payout has been sent.",
+      withdrawal: { id: result.withdrawal.id, amountPesewas: result.withdrawal.amountPesewas.toString(), currency: "GHS", status: result.withdrawal.status, requestedAt: result.withdrawal.requestedAt },
+      ledgerReference: result.ledgerReference,
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message === "INSUFFICIENT_AVAILABLE_BALANCE") return response.status(409).json({ error: "INSUFFICIENT_AVAILABLE_BALANCE", message: "Your available reward balance is not enough for this withdrawal." });
+    if (error instanceof Error && error.message === "IDEMPOTENCY_CONFLICT") return response.status(409).json({ error: "IDEMPOTENCY_CONFLICT" });
+    if (error instanceof Error && (error.message.includes("P2002") || error.message.includes("Unique constraint"))) {
+      return response.status(409).json({ error: "DUPLICATE_WITHDRAWAL_REQUEST", message: "A request with this idempotency key already exists." });
+    }
+    throw error;
+  }
+}));
+
 /** Admin review is deliberately separate from reward settlement. */
 app.get("/api/v1/admin/submissions", requireSession, requireAdmin([AdminRole.SUPER_ADMIN, AdminRole.OPERATIONS, AdminRole.SUPPORT]), asyncRoute(async (request, response) => {
   const status = typeof request.query.status === "string" ? request.query.status : undefined;
@@ -545,6 +634,35 @@ app.post("/api/v1/admin/submissions/:id/review", requireSession, requireAdmin([A
       },
     });
     if (changed.count !== 1) return { kind: "INVALID_STATE" as const };
+    if (parsed.data.decision === "APPROVE") {
+      const amount = BigInt(submission.participation.task.rewardPesewas);
+      const available = await tx.ledgerAccount.upsert({
+        where: { code: `PARTICIPANT_AVAILABLE_GHS:${submission.participation.userId}` },
+        create: {
+          code: `PARTICIPANT_AVAILABLE_GHS:${submission.participation.userId}`,
+          name: "Participant available rewards", type: "LIABILITY", currency: "GHS",
+        },
+        update: {},
+      });
+      const rewardExpense = await tx.ledgerAccount.upsert({
+        where: { code: "TASKORA_REWARD_EXPENSE_GHS" },
+        create: { code: "TASKORA_REWARD_EXPENSE_GHS", name: "Participant reward expense", type: "EXPENSE", currency: "GHS" },
+        update: {},
+      });
+      await tx.ledgerTransaction.create({
+        data: {
+          reference: `RWD-${submissionId}`,
+          description: `Approved task reward: ${submission.participation.task.title}`,
+          idempotencyKey: `submission-approved:${submissionId}`,
+          sourceType: "SUBMISSION_REWARD",
+          sourceId: submissionId,
+          entries: { create: [
+            { accountId: rewardExpense.id, side: "DEBIT", amountPesewas: amount },
+            { accountId: available.id, side: "CREDIT", amountPesewas: amount },
+          ] },
+        },
+      });
+    }
     await tx.submissionReview.create({ data: {
       submissionId,
       adminId,
@@ -564,7 +682,7 @@ app.post("/api/v1/admin/submissions/:id/review", requireSession, requireAdmin([A
   if (result.kind === "INVALID_STATE") return response.status(409).json({ error: "SUBMISSION_NOT_REVIEWABLE", message: "Only submitted or under-review work can be reviewed." });
   response.json({
     message: result.status === "APPROVED"
-      ? "Submission approved. Reward settlement is not automatic and is not enabled yet."
+      ? "Submission approved. The reward has been credited to the participant’s Taskora available balance; withdrawal requires separate review and verified payout settlement."
       : "Submission rejected. The participant can see the recorded reason.",
     submission: { id: submissionId, status: result.status },
   });
