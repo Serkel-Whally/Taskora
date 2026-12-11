@@ -232,6 +232,7 @@ model WithdrawalRequest {
   status            WithdrawalStatus @default(REQUESTED)
   destinationType   String
   destinationToken  String
+  destinationTokenHash String
   providerReference String?          @unique
   idempotencyKey    String           @unique
   requestedAt       DateTime         @default(now())
