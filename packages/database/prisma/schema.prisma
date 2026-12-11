@@ -7,13 +7,55 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-enum UserStatus { PENDING ACTIVE SUSPENDED CLOSED }
-enum AdminRole { SUPER_ADMIN OPERATIONS FINANCE SUPPORT }
-enum TaskStatus { DRAFT SCHEDULED PUBLISHED PAUSED COMPLETED CANCELLED }
-enum SubmissionStatus { IN_PROGRESS SUBMITTED UNDER_REVIEW APPROVED REJECTED DISPUTED PAID }
-enum LedgerAccountType { ASSET LIABILITY REVENUE EXPENSE EQUITY }
-enum LedgerEntrySide { DEBIT CREDIT }
-enum WithdrawalStatus { REQUESTED UNDER_REVIEW RESERVED PROCESSING PAID FAILED CANCELLED }
+enum UserStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+  CLOSED
+}
+enum AdminRole {
+  SUPER_ADMIN
+  OPERATIONS
+  FINANCE
+  SUPPORT
+}
+enum TaskStatus {
+  DRAFT
+  SCHEDULED
+  PUBLISHED
+  PAUSED
+  COMPLETED
+  CANCELLED
+}
+enum SubmissionStatus {
+  IN_PROGRESS
+  SUBMITTED
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+  DISPUTED
+  PAID
+}
+enum LedgerAccountType {
+  ASSET
+  LIABILITY
+  REVENUE
+  EXPENSE
+  EQUITY
+}
+enum LedgerEntrySide {
+  DEBIT
+  CREDIT
+}
+enum WithdrawalStatus {
+  REQUESTED
+  UNDER_REVIEW
+  RESERVED
+  PROCESSING
+  PAID
+  FAILED
+  CANCELLED
+}
 
 model User {
   id            String       @id @default(cuid())
