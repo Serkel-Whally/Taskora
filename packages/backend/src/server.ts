@@ -589,7 +589,7 @@ app.post("/api/v1/payout-recipients", requireSession, authLimiter, asyncRoute(as
     phoneHash, recipientName: parsed.data.recipientName,
     maskedPhone: `${localPhone.slice(0, 3)}••••${localPhone.slice(-3)}`,
     telco: parsed.data.telco,
-  }, select: { id: true, recipientName: true, maskedPhone: true, telco: true, verifiedAt: true } });
+  }, select: { id: true, recipientName: true, maskedPhone: true, telco: true } });
   response.status(201).json({ recipient });
 }));
 
