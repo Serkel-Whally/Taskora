@@ -238,6 +238,7 @@ model WithdrawalRequest {
   providerReference String?          @unique
   providerTransferCode String?
   providerStatus     String?
+  failureReason      String?
   payoutRecipientId String?
   payoutRecipient   PayoutRecipient? @relation(fields: [payoutRecipientId], references: [id])
   idempotencyKey    String           @unique
