@@ -72,7 +72,7 @@ const submitSchema = z.object({
 }).strict().refine(value => value.answers !== undefined || (value.evidence?.length ?? 0) > 0, "Provide answers or evidence.");
 const payoutRecipientSchema = z.object({
   recipientName: z.string().trim().min(2).max(100),
-  phone: z.string().trim().regex(/^(?:0[0-9]{9}|233[0-9]{9}|\\+233[0-9]{9})$/),
+  phone: z.string().trim().regex(/^(?:0[0-9]{9}|233[0-9]{9}|\+233[0-9]{9})$/),
   telco: z.enum(["MTN", "ATL", "VOD"]),
 }).strict();
 const withdrawalSchema = z.object({
@@ -570,7 +570,7 @@ app.post("/api/v1/payout-recipients", requireSession, authLimiter, asyncRoute(as
   const localPhone = parsed.data.phone.startsWith("+233") ? `0${parsed.data.phone.slice(4)}` : parsed.data.phone.startsWith("233") ? `0${parsed.data.phone.slice(3)}` : parsed.data.phone;
   const phoneHash = hash(`${parsed.data.telco}:${localPhone}`);
   const existing = await prisma.payoutRecipient.findFirst({ where: { userId, phoneHash, active: true } });
-  if (existing) return response.json({ recipient: { id: existing.id, recipientName: existing.recipientName, maskedPhone: existing.maskedPhone, telco: existing.telco, verifiedAt: existing.verifiedAt } });
+  if (existing) return response.json({ recipient: { id: existing.id, recipientName: existing.recipientName, maskedPhone: existing.maskedPhone, telco: existing.telco } });
   const providerResponse = await fetch("https://api.paystack.co/transferrecipient", {
     method: "POST",
     headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" },
@@ -588,7 +588,7 @@ app.post("/api/v1/payout-recipients", requireSession, authLimiter, asyncRoute(as
     providerRecipientCodeHash: hash(recipientCode),
     phoneHash, recipientName: parsed.data.recipientName,
     maskedPhone: `${localPhone.slice(0, 3)}••••${localPhone.slice(-3)}`,
-    telco: parsed.data.telco, verifiedAt: new Date(),
+    telco: parsed.data.telco,
   }, select: { id: true, recipientName: true, maskedPhone: true, telco: true, verifiedAt: true } });
   response.status(201).json({ recipient });
 }));
