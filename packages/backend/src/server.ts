@@ -5,7 +5,7 @@ import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 import { PrismaClient, AdminRole, UserStatus, TaskStatus } from "@prisma/client";
 import bcrypt from "bcryptjs";
-import { createCipheriv, createHash, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 
 const prisma = new PrismaClient();
@@ -24,6 +24,7 @@ app.use(cors({
   },
   credentials: true,
 }));
+app.use("/api/v1/webhooks/paystack", express.raw({ type: "application/json", limit: "1mb" }));
 app.use(express.json({ limit: "1mb" }));
 app.use((request, response, next) => {
   if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method) && request.headers.origin && !allowedOrigins.includes(request.headers.origin)) {
@@ -69,12 +70,14 @@ const submitSchema = z.object({
     label: z.string().trim().max(120).optional(),
   }).strict()).max(10).optional(),
 }).strict().refine(value => value.answers !== undefined || (value.evidence?.length ?? 0) > 0, "Provide answers or evidence.");
+const payoutRecipientSchema = z.object({
+  recipientName: z.string().trim().min(2).max(100),
+  phone: z.string().trim().regex(/^(?:0[0-9]{9}|233[0-9]{9}|\\+233[0-9]{9})$/),
+  telco: z.enum(["MTN", "ATL", "VOD"]),
+}).strict();
 const withdrawalSchema = z.object({
   amountPesewas: z.number().int().min(1000).max(100000000),
-  destinationType: z.enum(["MOBILE_MONEY"]),
-  // This must be an opaque recipient token issued by a future verified payout-provider setup.
-  // Raw mobile-money numbers and bank details must never be stored here.
-  destinationToken: z.string().trim().regex(/^(?=.*[A-Za-z])[A-Za-z0-9:_-]{8,180}$/, "Use a provider-issued opaque recipient token, not a phone number."),
+  recipientId: z.string().min(8).max(40),
 }).strict();
 const reviewSchema = z.object({
   decision: z.enum(["APPROVE", "REJECT"]),
@@ -93,6 +96,13 @@ const getPayoutEncryptionKey = () => {
   if (!configured) return null;
   const key = Buffer.from(configured, "base64");
   return key.length === 32 ? key : null;
+};
+const decryptPayoutToken = (value: string, key: Buffer) => {
+  const [version, iv, tag, ciphertext] = value.split(".");
+  if (version !== "v1" || !iv || !tag || !ciphertext) throw new Error("INVALID_ENCRYPTED_PAYOUT_TOKEN");
+  const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64url"));
+  decipher.setAuthTag(Buffer.from(tag, "base64url"));
+  return Buffer.concat([decipher.update(Buffer.from(ciphertext, "base64url")), decipher.final()]).toString("utf8");
 };
 const encryptPayoutToken = (value: string, key: Buffer) => {
   const iv = randomBytes(12);
@@ -536,6 +546,51 @@ app.post("/api/v1/participations/:id/submit", requireSession, asyncRoute(async (
   });
   if (!result) return response.status(409).json({ error: "SUBMISSION_LOCKED" });
   response.status(201).json({ message: "Your work has been submitted for review.", submission: result });
+}));
+
+/** Register a Ghana mobile-money recipient with Paystack. Raw phone numbers are sent to Paystack but never stored by Taskora. */
+app.get("/api/v1/payout-recipients", requireSession, asyncRoute(async (request, response) => {
+  const userId = (request as AuthRequest).auth!.userId;
+  if (!userId) return response.status(403).json({ error: "PARTICIPANT_ACCOUNT_REQUIRED" });
+  const recipients = await prisma.payoutRecipient.findMany({
+    where: { userId, active: true }, orderBy: { createdAt: "desc" },
+    select: { id: true, recipientName: true, maskedPhone: true, telco: true, verifiedAt: true, createdAt: true },
+  });
+  response.json({ recipients });
+}));
+
+app.post("/api/v1/payout-recipients", requireSession, authLimiter, asyncRoute(async (request, response) => {
+  const userId = (request as AuthRequest).auth!.userId;
+  if (!userId) return response.status(403).json({ error: "PARTICIPANT_ACCOUNT_REQUIRED" });
+  const parsed = payoutRecipientSchema.safeParse(request.body);
+  if (!parsed.success) return response.status(400).json({ error: "VALIDATION_ERROR", details: parsed.error.flatten() });
+  const secret = process.env.PAYSTACK_SECRET_KEY;
+  const encryptionKey = getPayoutEncryptionKey();
+  if (!secret || !encryptionKey) return response.status(503).json({ error: "PAYOUT_SETUP_NOT_CONFIGURED", message: "Secure mobile-money recipient setup is not configured yet." });
+  const localPhone = parsed.data.phone.startsWith("+233") ? `0${parsed.data.phone.slice(4)}` : parsed.data.phone.startsWith("233") ? `0${parsed.data.phone.slice(3)}` : parsed.data.phone;
+  const phoneHash = hash(`${parsed.data.telco}:${localPhone}`);
+  const existing = await prisma.payoutRecipient.findFirst({ where: { userId, phoneHash, active: true } });
+  if (existing) return response.json({ recipient: { id: existing.id, recipientName: existing.recipientName, maskedPhone: existing.maskedPhone, telco: existing.telco, verifiedAt: existing.verifiedAt } });
+  const providerResponse = await fetch("https://api.paystack.co/transferrecipient", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ type: "mobile_money", name: parsed.data.recipientName, account_number: localPhone, bank_code: parsed.data.telco, currency: "GHS" }),
+    signal: AbortSignal.timeout(15000),
+  });
+  const providerResult = await providerResponse.json() as { status?: boolean; message?: string; data?: { recipient_code?: string; active?: boolean } };
+  if (!providerResponse.ok || !providerResult.status || !providerResult.data?.recipient_code) {
+    return response.status(502).json({ error: "PAYOUT_RECIPIENT_PROVIDER_ERROR", message: "The payout provider could not register this recipient. Check the details or try again." });
+  }
+  const recipientCode = providerResult.data.recipient_code;
+  const recipient = await prisma.payoutRecipient.create({ data: {
+    userId, provider: "PAYSTACK",
+    providerRecipientCode: encryptPayoutToken(recipientCode, encryptionKey),
+    providerRecipientCodeHash: hash(recipientCode),
+    phoneHash, recipientName: parsed.data.recipientName,
+    maskedPhone: `${localPhone.slice(0, 3)}••••${localPhone.slice(-3)}`,
+    telco: parsed.data.telco, verifiedAt: new Date(),
+  }, select: { id: true, recipientName: true, maskedPhone: true, telco: true, verifiedAt: true } });
+  response.status(201).json({ recipient });
 }));
 
 /** Wallet figures are derived from immutable ledger entries, never a mutable balance column. */
