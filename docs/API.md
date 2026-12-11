@@ -50,17 +50,33 @@ Admin decisions are persisted in the submission, review history, and audit log. 
 
 | Method | Route | Access | Purpose |
 |---|---|---|---|
-| GET | `/wallet` | Participant session | Return available GHS balance and the latest 100 ledger entries; balance is calculated from all entries |
-| POST | `/withdrawals` | Participant session | Reserve available funds and create a withdrawal request; requires an `Idempotency-Key` header |
-| GET | `/admin/withdrawals` | Super admin, finance | List withdrawal requests for review |
+| GET | `/wallet` | Participant session | Return available GHS balance and recent ledger activity |
+| GET | `/payout-recipients` | Participant session | List the participant's saved mobile-money recipients (masked details only) |
+| POST | `/payout-recipients` | Participant session | Register a Ghana mobile-money recipient through Paystack |
+| POST | `/withdrawals` | Participant session | Reserve available funds and request a withdrawal; requires an `Idempotency-Key` header |
+| GET | `/admin/withdrawals` | Super admin, finance | List requests and masked recipient details |
+| POST | `/admin/withdrawals/:id/initiate` | Super admin, finance | Submit a reserved request to Paystack |
+| POST | `/webhooks/paystack` | Paystack signed webhook | Verify transfer events and reconcile final payout state |
 
-The ledger uses integer pesewas and balanced debit/credit entries. Verified manual campaign funding posts a debit to the bank-settlement asset account and a credit to that campaign's funds-liability account. The funding endpoint is still a manual record of settlement: Finance must independently verify the bank receipt before using it.
+The ledger uses integer pesewas and balanced debit/credit entries. Campaign funding and approved task rewards are recorded against campaign-funds liabilities. Wallet balances are calculated from the full ledger, not a mutable balance field.
 
-When an administrator approves a submission, the same database transaction changes its status, checks and consumes the campaign/task reward reservation, posts a debit to the campaign-funds liability and a credit to the participant's available-rewards liability, and writes the review/audit records. The unique ledger idempotency key is tied to the submission ID. If any step fails, the entire approval transaction rolls back.
+When an administrator approves a submission, the same database transaction changes its status, checks and consumes the campaign/task reward reservation, posts a debit to the campaign-funds liability and a credit to the participant's available-rewards liability, and writes the review/audit records. If any step fails, the entire approval transaction rolls back.
 
-Wallet balances are derived from the complete ledger, not a mutable balance field. A withdrawal request atomically debits the participant's available-rewards liability and credits withdrawals payable. Repeated requests with the same idempotency key and same payload return the existing request; reusing a key with different details is rejected. The destination field accepts only an opaque provider-issued recipient token, never a raw mobile-money number. The token is encrypted with AES-256-GCM before storage; only its SHA-256 fingerprint is used for idempotency comparisons. Configure `PAYOUT_TOKEN_ENCRYPTION_KEY` as a base64-encoded 32-byte key (generate one with `openssl rand -base64 32`). The API fails closed when the key is missing or invalid.
+### Paystack Ghana mobile-money payouts
 
-**Payouts are not enabled.** A withdrawal request only reserves funds; it does not call a provider or mark a payout successful. Provider recipient registration, signed webhook verification, settlement confirmation, failure reversal, reconciliation and a finance-admin settlement workflow must be completed before withdrawals are exposed to participants. The wallet UI therefore displays balances and activity but does not offer a withdrawal form yet.
+Taskora uses Paystack's Ghana disbursement API for the first payout provider. Paystack documents Ghana mobile-money recipients using the `mobile_money` recipient type, the mobile network code and GHS currency. Taskora currently accepts MTN (`MTN`), AirtelTigo (`ATL`) and Telecel (`VOD`) network codes. Recipient registration sends the phone number to Paystack but does not persist the raw phone number in Taskora; only a masked display value, a one-way lookup hash and an AES-256-GCM-encrypted provider recipient code are stored.
+
+Configure these backend-only environment variables:
+
+- `PAYSTACK_SECRET_KEY`: Paystack test or live secret key.
+- `PAYSTACK_WEBHOOK_SECRET`: current Paystack webhook signing secret (`whsec_...`).
+- `PAYOUT_TOKEN_ENCRYPTION_KEY`: base64-encoded 32-byte encryption key. Generate with `openssl rand -base64 32`.
+
+The participant withdrawal request reserves funds in the ledger. Finance must explicitly initiate the payout. Taskora records the provider reference before calling Paystack so retries reuse the same reference; an uncertain response is not treated as a failure or as a completed payout. The withdrawal remains processing until a valid Paystack webhook confirms the outcome.
+
+The webhook verifies the current timestamped `Paystack-Signature` header against the raw request body (300-second timestamp window), with legacy `X-Paystack-Signature` support while Paystack still sends it. `transfer.success` debits withdrawals payable and credits the bank-settlement asset account. `transfer.failed` reverses the reservation back to participant available rewards. `transfer.reversed` after a successful payout restores the participant's available reward balance. Each event is idempotently recorded and amount/currency/reference are checked before settlement.
+
+**Important launch conditions:** Paystack must activate Ghana transfers for Taskora's business account; the account must have a funded Paystack balance and required transfer approval/OTP settings must be completed. Use test credentials and test transfers first. Do not configure live credentials or enable participant withdrawals until webhook delivery, test settlement, failed transfer reversal, and reconciliation have been verified. Provider approval, limits, fees and business eligibility must be confirmed directly with Paystack.
 
 ## Local bootstrap
 
@@ -72,4 +88,4 @@ Wallet balances are derived from the complete ledger, not a mutable balance fiel
 
 ## Not implemented yet
 
-Provider payout execution/webhooks and reconciliation, password reset, verification-email resend, MFA, secure file uploads, participant appeal/reopen workflow, and comprehensive automated tests. The UI must not imply that a reward or payout exists until these services are implemented and verified.
+Production Paystack account activation, end-to-end test/live payout verification, periodic balance reconciliation and finance exception handling, password reset, verification-email resend, MFA, secure file uploads, participant appeal/reopen workflow, and comprehensive automated tests remain outstanding. A webhook-driven payout implementation is present, but no real transfer has been tested from this repository.
