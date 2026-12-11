@@ -640,7 +640,7 @@ app.get("/api/v1/admin/withdrawals", requireSession, requireAdmin([AdminRole.SUP
     requestedAt: item.requestedAt, processedAt: item.processedAt,
     user: item.user, recipient: item.payoutRecipient,
     providerReference: item.providerReference, providerTransferCode: item.providerTransferCode,
-    providerStatus: item.providerStatus,
+    providerStatus: item.providerStatus, failureReason: item.failureReason,
   })) });
 }));
 
@@ -719,7 +719,7 @@ app.get("/api/v1/my/withdrawals", requireSession, asyncRoute(async (request, res
   });
   response.json({ withdrawals: withdrawals.map(item => ({
     id: item.id, amountPesewas: item.amountPesewas.toString(), currency: item.currency,
-    status: item.status, providerStatus: item.providerStatus,
+    status: item.status, providerStatus: item.providerStatus, failureReason: item.failureReason,
     requestedAt: item.requestedAt, processedAt: item.processedAt,
     recipient: item.payoutRecipient,
   })) });
