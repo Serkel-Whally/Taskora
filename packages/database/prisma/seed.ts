@@ -17,7 +17,18 @@ async function main() {
     update: { passwordHash, active: true },
     create: { email, passwordHash, fullName: "Taskora Super Admin", role: AdminRole.SUPER_ADMIN },
   });
+  const categories = [
+    ["Surveys", "surveys"],
+    ["App testing", "app-testing"],
+    ["Website testing", "website-testing"],
+    ["Data tasks", "data-tasks"],
+    ["Research", "research"],
+  ] as const;
+  for (const [name, slug] of categories) {
+    await prisma.taskCategory.upsert({ where: { slug }, update: { name }, create: { name, slug } });
+  }
   console.log(`Bootstrap administrator ready: ${email}`);
+  console.log("Default Taskora task categories are ready.");
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => prisma.$disconnect());
