@@ -1,0 +1,242 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserStatus { PENDING ACTIVE SUSPENDED CLOSED }
+enum AdminRole { SUPER_ADMIN OPERATIONS FINANCE SUPPORT }
+enum TaskStatus { DRAFT SCHEDULED PUBLISHED PAUSED COMPLETED CANCELLED }
+enum SubmissionStatus { IN_PROGRESS SUBMITTED UNDER_REVIEW APPROVED REJECTED DISPUTED PAID }
+enum LedgerAccountType { ASSET LIABILITY REVENUE EXPENSE EQUITY }
+enum LedgerEntrySide { DEBIT CREDIT }
+enum WithdrawalStatus { REQUESTED UNDER_REVIEW RESERVED PROCESSING PAID FAILED CANCELLED }
+
+model User {
+  id            String       @id @default(cuid())
+  email         String       @unique
+  passwordHash  String
+  fullName      String
+  phone         String?
+  status        UserStatus   @default(PENDING)
+  emailVerifiedAt DateTime?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  profile       UserProfile?
+  participations TaskParticipation[]
+  withdrawals   WithdrawalRequest[]
+  @@index([status, createdAt])
+}
+
+model UserProfile {
+  id          String   @id @default(cuid())
+  userId      String   @unique
+  countryCode String   @default("GH")
+  city        String?
+  avatarUrl   String?
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model AdminUser {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  passwordHash String
+  fullName     String
+  role         AdminRole
+  active       Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  auditLogs    AuditLog[]
+}
+
+model Campaign {
+  id             String   @id @default(cuid())
+  name           String
+  clientName     String
+  description    String?
+  currency       String   @default("GHS")
+  budgetPesewas  BigInt
+  fundedPesewas  BigInt   @default(0)
+  startsAt       DateTime?
+  endsAt         DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  tasks          Task[]
+  @@index([startsAt, endsAt])
+}
+
+model TaskCategory {
+  id        String @id @default(cuid())
+  name      String @unique
+  slug      String @unique
+  tasks     Task[]
+}
+
+model Task {
+  id                  String       @id @default(cuid())
+  campaignId          String
+  categoryId          String
+  title               String
+  slug                String       @unique
+  summary             String
+  instructions        String
+  rewardPesewas       Int
+  estimatedMinutes    Int
+  maxParticipants     Int
+  publishedCount      Int          @default(0)
+  status              TaskStatus   @default(DRAFT)
+  eligibility         Json?
+  submissionSchema    Json
+  startsAt            DateTime?
+  endsAt              DateTime?
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
+  campaign            Campaign     @relation(fields: [campaignId], references: [id])
+  category            TaskCategory @relation(fields: [categoryId], references: [id])
+  participations      TaskParticipation[]
+  @@index([status, startsAt, endsAt])
+  @@index([categoryId, status])
+}
+
+model TaskParticipation {
+  id          String   @id @default(cuid())
+  taskId      String
+  userId      String
+  startedAt   DateTime @default(now())
+  submittedAt DateTime?
+  task        Task     @relation(fields: [taskId], references: [id])
+  user        User     @relation(fields: [userId], references: [id])
+  submission  Submission?
+  @@unique([taskId, userId])
+  @@index([userId, startedAt])
+}
+
+model Submission {
+  id              String           @id @default(cuid())
+  participationId String           @unique
+  status          SubmissionStatus @default(IN_PROGRESS)
+  answers         Json?
+  evidence        Json?
+  submittedAt     DateTime?
+  reviewedAt      DateTime?
+  reviewedById    String?
+  rejectionReason String?
+  rewardPesewas  Int?
+  participation   TaskParticipation @relation(fields: [participationId], references: [id])
+  reviews         SubmissionReview[]
+  @@index([status, submittedAt])
+}
+
+model SubmissionReview {
+  id           String     @id @default(cuid())
+  submissionId String
+  adminId      String
+  decision     String
+  reason       String?
+  createdAt    DateTime   @default(now())
+  submission   Submission @relation(fields: [submissionId], references: [id])
+  @@index([adminId, createdAt])
+}
+
+model LedgerAccount {
+  id        String            @id @default(cuid())
+  code      String            @unique
+  name      String
+  type      LedgerAccountType
+  currency  String            @default("GHS")
+  entries   LedgerEntry[]
+  createdAt DateTime          @default(now())
+}
+
+model LedgerTransaction {
+  id             String        @id @default(cuid())
+  reference      String        @unique
+  description    String
+  idempotencyKey String        @unique
+  sourceType     String
+  sourceId       String
+  createdAt      DateTime      @default(now())
+  entries        LedgerEntry[]
+  @@index([sourceType, sourceId])
+}
+
+model LedgerEntry {
+  id            String           @id @default(cuid())
+  transactionId String
+  accountId     String
+  side          LedgerEntrySide
+  amountPesewas BigInt
+  createdAt     DateTime         @default(now())
+  transaction   LedgerTransaction @relation(fields: [transactionId], references: [id])
+  account       LedgerAccount    @relation(fields: [accountId], references: [id])
+  @@index([accountId, createdAt])
+}
+
+model WithdrawalRequest {
+  id                String           @id @default(cuid())
+  userId            String
+  amountPesewas     BigInt
+  currency          String           @default("GHS")
+  status            WithdrawalStatus @default(REQUESTED)
+  destinationType   String
+  destinationToken  String
+  providerReference String?          @unique
+  idempotencyKey    String           @unique
+  requestedAt       DateTime         @default(now())
+  processedAt       DateTime?
+  user              User             @relation(fields: [userId], references: [id])
+  @@index([userId, requestedAt])
+  @@index([status, requestedAt])
+}
+
+model PaymentRecord {
+  id                String   @id @default(cuid())
+  provider          String
+  providerReference String   @unique
+  eventType         String
+  amountPesewas     BigInt
+  currency          String   @default("GHS")
+  verified          Boolean  @default(false)
+  payload           Json
+  receivedAt        DateTime @default(now())
+  processedAt       DateTime?
+  @@index([provider, receivedAt])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  title     String
+  body      String
+  readAt    DateTime?
+  createdAt DateTime @default(now())
+  @@index([userId, createdAt])
+}
+
+model SupportTicket {
+  id        String   @id @default(cuid())
+  userId    String
+  subject   String
+  message   String
+  status    String   @default("OPEN")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([status, createdAt])
+}
+
+model AuditLog {
+  id          String    @id @default(cuid())
+  adminId     String?
+  action      String
+  entityType  String
+  entityId    String
+  metadata    Json?
+  ipAddress   String?
+  createdAt   DateTime  @default(now())
+  admin       AdminUser? @relation(fields: [adminId], references: [id])
+  @@index([entityType, entityId, createdAt])
+  @@index([adminId, createdAt])
+}
