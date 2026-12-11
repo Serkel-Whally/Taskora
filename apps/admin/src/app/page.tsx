@@ -19,7 +19,6 @@ export default function AdminHome() {
       .then(response => { if (!response.ok) throw new Error("Unauthenticated"); setSessionReady(true); })
       .catch(() => router.replace("/login"));
   }, [router]);
-  if (!sessionReady) return <main style={{minHeight:"100vh",display:"grid",placeItems:"center",color:"#718071",fontFamily:"sans-serif"}}>Checking secure admin session…</main>;
   const [active, setActive] = useState("Overview");
   const [tasks, setTasks] = useState(initialTasks);
   const [showCreate, setShowCreate] = useState(false);
@@ -27,6 +26,7 @@ export default function AdminHome() {
   const [taskType, setTaskType] = useState("Survey");
   const [reward, setReward] = useState("10");
   const [notice, setNotice] = useState("");
+  if (!sessionReady) return <main style={{minHeight:"100vh",display:"grid",placeItems:"center",color:"#718071",fontFamily:"sans-serif"}}>Checking secure admin session…</main>;
 
   function createDraft(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
