@@ -33,8 +33,6 @@ export default function AdminHome() {
   const [reviewBusy, setReviewBusy] = useState<string | null>(null);
   const [withdrawals, setWithdrawals] = useState<any[]>([]);
   const [withdrawalsLoading, setWithdrawalsLoading] = useState(false);
-  if (!sessionReady) return <main style={{minHeight:"100vh",display:"grid",placeItems:"center",color:"#718071",fontFamily:"sans-serif"}}>Checking secure admin session…</main>;
-
   async function signOut() {
     const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
     await fetch(`${api}/api/v1/auth/logout`, { method: "POST", credentials: "include" }).catch(() => undefined);
@@ -87,6 +85,8 @@ export default function AdminHome() {
   }, [active]);
 
   const nav = ["Overview", "Tasks & campaigns", "Submissions", "Participants", "Wallet & payouts", "Reports", "Settings"];
+  if (!sessionReady) return <main style={{minHeight:"100vh",display:"grid",placeItems:"center",color:"#718071",fontFamily:"sans-serif"}}>Checking secure admin session…</main>;
+
   return <div className="admin-shell">
     <aside className="sidebar">
       <a className="admin-brand" href="#"><span className="brand-mark">t</span><span>taskora<span>.</span><small>CONTROL ROOM</small></span></a>
