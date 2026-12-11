@@ -815,25 +815,8 @@ app.post("/api/v1/admin/withdrawals/:id/initiate", requireSession, requireAdmin(
   if (["PAID", "FAILED", "REVERSED", "CANCELLED"].includes(withdrawal.status)) return response.status(409).json({ error: "WITHDRAWAL_ALREADY_FINAL", status: withdrawal.status });
   if (withdrawal.providerTransferCode) return response.status(409).json({ error: "TRANSFER_ALREADY_SUBMITTED", status: withdrawal.status, providerStatus: withdrawal.providerStatus });
   const reference = withdrawal.providerReference ?? `taskora_${withdrawal.id}`;
-  if (!withdrawal.providerReference) {
-    const claimed = await prisma.withdrawalRequest.updateMany({
-      where: { id, status: { in: ["REQUESTED", "RESERVED"] }, providerReference: null },
-      data: { status: "PROCESSING", providerReference: reference, providerStatus: "INITIATING" },
-    });
-    if (claimed.count !== 1) return response.status(409).json({ error: "WITHDRAWAL_STATE_CHANGED" });
-  }
-  const [balanceResponse, payoutAccount] = await Promise.all([
-    fetch("https://api.paystack.co/balance", { headers: { Authorization: `Bearer ${secret}` }, signal: AbortSignal.timeout(15000) }),
-    prisma.ledgerAccount.findUnique({ where: { code: "PAYSTACK_DISBURSEMENT_BALANCE_GHS" } }),
-  ]);
-  const balanceResult = await balanceResponse.json() as { status?: boolean; data?: Array<{ currency?: string; balance?: number }> };
-  if (!balanceResponse.ok || !balanceResult.status) return response.status(502).json({ error: "PAYSTACK_BALANCE_UNAVAILABLE" });
-  const providerBalance = BigInt(balanceResult.data?.find(item => item.currency === "GHS")?.balance ?? 0);
-  const payoutEntries = payoutAccount ? await prisma.ledgerEntry.findMany({ where: { accountId: payoutAccount.id } }) : [];
-  const ledgerBalance = payoutEntries.reduce((total, entry) => total + (entry.side === "DEBIT" ? entry.amountPesewas : -entry.amountPesewas), 0n);
-  if (providerBalance < withdrawal.amountPesewas) return response.status(409).json({ error: "PAYSTACK_PROVIDER_BALANCE_INSUFFICIENT", message: "Paystack's available GHS balance does not cover this withdrawal. Replenish and reconcile the provider balance first." });
-  if (ledgerBalance < withdrawal.amountPesewas) return response.status(409).json({ error: "PAYSTACK_LEDGER_BALANCE_INSUFFICIENT", message: "The recorded Paystack disbursement balance does not cover this withdrawal. Finance must record a verified top-up before sending it." });
-  const recipientCode = decryptPayoutToken(withdrawal.payoutRecipient.providerRecipientCode, encryptionKey);
+
+  // Always look up an existing stable reference before checking balances or attempting another transfer.
   if (withdrawal.providerReference) {
     const verified = await fetch(`https://api.paystack.co/transfer/verify/${encodeURIComponent(reference)}`, {
       headers: { Authorization: `Bearer ${secret}` }, signal: AbortSignal.timeout(15000),
@@ -846,6 +829,28 @@ app.post("/api/v1/admin/withdrawals/:id/initiate", requireSession, requireAdmin(
       }
     }
   }
+
+  const [balanceResponse, payoutAccount] = await Promise.all([
+    fetch("https://api.paystack.co/balance", { headers: { Authorization: `Bearer ${secret}` }, signal: AbortSignal.timeout(15000) }),
+    prisma.ledgerAccount.findUnique({ where: { code: "PAYSTACK_DISBURSEMENT_BALANCE_GHS" } }),
+  ]);
+  const balanceResult = await balanceResponse.json() as { status?: boolean; data?: Array<{ currency?: string; balance?: number }> };
+  if (!balanceResponse.ok || !balanceResult.status) return response.status(502).json({ error: "PAYSTACK_BALANCE_UNAVAILABLE" });
+  const providerBalance = BigInt(balanceResult.data?.find(item => item.currency === "GHS")?.balance ?? 0);
+  const payoutEntries = payoutAccount ? await prisma.ledgerEntry.findMany({ where: { accountId: payoutAccount.id } }) : [];
+  const ledgerBalance = payoutEntries.reduce((total, entry) => total + (entry.side === "DEBIT" ? entry.amountPesewas : -entry.amountPesewas), 0n);
+  if (providerBalance < withdrawal.amountPesewas) return response.status(409).json({ error: "PAYSTACK_PROVIDER_BALANCE_INSUFFICIENT", message: "Paystack's available GHS balance does not cover this withdrawal. Replenish and reconcile the provider balance first." });
+  if (ledgerBalance < withdrawal.amountPesewas) return response.status(409).json({ error: "PAYSTACK_LEDGER_BALANCE_INSUFFICIENT", message: "The recorded Paystack disbursement balance does not cover this withdrawal. Finance must record a verified top-up before sending it." });
+
+  if (!withdrawal.providerReference) {
+    const claimed = await prisma.withdrawalRequest.updateMany({
+      where: { id, status: { in: ["REQUESTED", "RESERVED"] }, providerReference: null },
+      data: { status: "PROCESSING", providerReference: reference, providerStatus: "INITIATING" },
+    });
+    if (claimed.count !== 1) return response.status(409).json({ error: "WITHDRAWAL_STATE_CHANGED" });
+  }
+
+  const recipientCode = decryptPayoutToken(withdrawal.payoutRecipient.providerRecipientCode, encryptionKey);
   const providerResponse = await fetch("https://api.paystack.co/transfer", {
     method: "POST",
     headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" },
@@ -854,7 +859,8 @@ app.post("/api/v1/admin/withdrawals/:id/initiate", requireSession, requireAdmin(
   });
   const providerResult = await providerResponse.json() as { status?: boolean; data?: { status?: string; transfer_code?: string } };
   if (!providerResponse.ok || !providerResult.status || !providerResult.data?.transfer_code) {
-    await prisma.withdrawalRequest.update({ where: { id }, data: { providerStatus: "INITIATION_UNCONFIRMED" } });
+    if (!withdrawal.providerReference) await prisma.withdrawalRequest.update({ where: { id }, data: { providerStatus: "INITIATION_UNCONFIRMED" } });
+    else await prisma.withdrawalRequest.update({ where: { id }, data: { providerStatus: "INITIATION_UNCONFIRMED" } });
     return response.status(502).json({ error: "PAYOUT_INITIATION_UNCONFIRMED", message: "Paystack did not confirm the request. Funds remain reserved; reconcile the same reference before retrying.", reference });
   }
   await prisma.$transaction([
