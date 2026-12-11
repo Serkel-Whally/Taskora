@@ -642,6 +642,21 @@ app.get("/api/v1/admin/withdrawals", requireSession, requireAdmin([AdminRole.SUP
   })) });
 }));
 
+app.get("/api/v1/my/withdrawals", requireSession, asyncRoute(async (request, response) => {
+  const userId = (request as AuthRequest).auth!.userId;
+  if (!userId) return response.status(403).json({ error: "PARTICIPANT_ACCOUNT_REQUIRED" });
+  const withdrawals = await prisma.withdrawalRequest.findMany({
+    where: { userId }, orderBy: { requestedAt: "desc" }, take: 50,
+    include: { payoutRecipient: { select: { recipientName: true, maskedPhone: true, telco: true } } },
+  });
+  response.json({ withdrawals: withdrawals.map(item => ({
+    id: item.id, amountPesewas: item.amountPesewas.toString(), currency: item.currency,
+    status: item.status, providerStatus: item.providerStatus,
+    requestedAt: item.requestedAt, processedAt: item.processedAt,
+    recipient: item.payoutRecipient,
+  })) });
+}));
+
 app.post("/api/v1/admin/withdrawals/:id/initiate", requireSession, requireAdmin([AdminRole.SUPER_ADMIN, AdminRole.FINANCE]), asyncRoute(async (request, response) => {
   const secret = process.env.PAYSTACK_SECRET_KEY;
   const encryptionKey = getPayoutEncryptionKey();
