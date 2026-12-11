@@ -133,7 +133,7 @@ model Task {
   estimatedMinutes    Int
   maxParticipants     Int
   publishedCount      Int          @default(0)
-  reservedBudgetPesewas Int        @default(0)
+  reservedBudgetPesewas BigInt     @default(0)
   status              TaskStatus   @default(DRAFT)
   eligibility         Json?
   submissionSchema    Json
