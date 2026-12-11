@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 type WalletTransaction = { id: string; side: "CREDIT" | "DEBIT"; amountPesewas: string; reference: string; description: string; sourceType: string; createdAt: string };
 type WalletData = { currency: string; availablePesewas: string; pendingPesewas: string; transactions: WalletTransaction[] };
 type Recipient = { id: string; recipientName: string; maskedPhone: string; telco: string; };
-type Withdrawal = { id: string; amountPesewas: string; status: string; providerStatus?: string | null; requestedAt: string; recipient?: { recipientName: string; maskedPhone: string; telco: string } | null };
+type Withdrawal = { id: string; amountPesewas: string; status: string; providerStatus?: string | null; failureReason?: string | null; requestedAt: string; recipient?: { recipientName: string; maskedPhone: string; telco: string } | null };
 const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 const money = (value: string) => new Intl.NumberFormat("en-GH", { style: "currency", currency: "GHS" }).format(Number(value) / 100);
 const panel: React.CSSProperties = { background: "white", border: "1px solid #e8ece6", borderRadius: 18, padding: 22, marginBottom: 20 };
@@ -123,7 +123,7 @@ export default function WalletPage() {
 
         <section style={panel}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}><h2 style={{ fontSize: 18, margin: 0 }}>Withdrawal history</h2><button onClick={() => void load()} style={{ border: "1px solid #dce3da", background: "white", borderRadius: 9, padding: "8px 12px", cursor: "pointer" }}>Refresh</button></div>
-          {withdrawals.length === 0 ? <p style={{ color: "#718071", padding: "20px 0" }}>No withdrawal requests yet.</p> : withdrawals.map(item => <article key={item.id} style={{ borderTop: "1px solid #edf0eb", padding: "14px 0", display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}><div><strong>{money(item.amountPesewas)}</strong><p style={{ margin: "5px 0 0", color: "#7b857d", fontSize: 12 }}>{item.recipient?.telco} · {item.recipient?.maskedPhone} · {new Date(item.requestedAt).toLocaleString("en-GH")}</p></div><span style={{ fontSize: 12, fontWeight: 700 }}>{item.status.replaceAll("_", " ")}{item.providerStatus ? ` · ${item.providerStatus}` : ""}</span></article>)}
+          {withdrawals.length === 0 ? <p style={{ color: "#718071", padding: "20px 0" }}>No withdrawal requests yet.</p> : withdrawals.map(item => <article key={item.id} style={{ borderTop: "1px solid #edf0eb", padding: "14px 0", display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}><div><strong>{money(item.amountPesewas)}</strong><p style={{ margin: "5px 0 0", color: "#7b857d", fontSize: 12 }}>{item.recipient?.telco} · {item.recipient?.maskedPhone} · {new Date(item.requestedAt).toLocaleString("en-GH")}</p></div><span style={{ fontSize: 12, fontWeight: 700 }}>{item.status.replaceAll("_", " ")}{item.providerStatus ? ` · ${item.providerStatus}` : ""}{item.failureReason ? <small style={{display:"block",color:"#9a5147",maxWidth:260,textAlign:"right"}}>{item.failureReason}</small> : null}</span></article>)}
         </section>
 
         <section style={panel}>
