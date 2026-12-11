@@ -55,6 +55,8 @@ Admin decisions are persisted in the submission, review history, and audit log. 
 | POST | `/payout-recipients` | Participant session | Register a Ghana mobile-money recipient through Paystack |
 | POST | `/withdrawals` | Participant session | Reserve available funds and request a withdrawal; requires an `Idempotency-Key` header |
 | GET | `/admin/withdrawals` | Super admin, finance | List requests and masked recipient details |
+| GET | `/admin/paystack-balance` | Super admin, finance | Compare live Paystack GHS balance with Taskora ledger balance |
+| POST | `/admin/paystack-balance/topups` | Super admin, finance | Record a manually verified movement from bank settlement to Paystack disbursement balance |
 | POST | `/admin/withdrawals/:id/initiate` | Super admin, finance | Submit a reserved request to Paystack or reconcile the same stable transfer reference after an uncertain response |
 | POST | `/admin/withdrawals/:id/finalize` | Super admin, finance | Submit the business transfer OTP when Paystack requires it |
 | POST | `/admin/withdrawals/:id/cancel` | Super admin, finance | Cancel an unsubmitted request and return reserved funds to the participant |
@@ -74,7 +76,7 @@ Configure these backend-only environment variables:
 - `PAYSTACK_WEBHOOK_SECRET`: current Paystack webhook signing secret (`whsec_...`).
 - `PAYOUT_TOKEN_ENCRYPTION_KEY`: base64-encoded 32-byte encryption key. Generate with `openssl rand -base64 32`.
 
-The participant withdrawal request reserves funds in the ledger. Finance must explicitly initiate the payout. Taskora records the provider reference before calling Paystack so retries reuse the same reference; an uncertain response is not treated as a failure or as a completed payout. The withdrawal remains processing until a valid Paystack webhook confirms the outcome.
+The participant withdrawal request reserves funds in the ledger. Before initiating a payout, Taskora checks both the live Paystack GHS balance and the recorded Paystack disbursement ledger balance. Finance must explicitly initiate the payout. Taskora records the provider reference before calling Paystack so retries reuse the same reference; an uncertain response is not treated as a failure or as a completed payout. Finance can record a Paystack balance top-up only after independently confirming the Paystack balance and bank debit; this is an accounting record, not a money movement. The withdrawal remains processing until a valid Paystack webhook confirms the outcome.
 
 The webhook verifies the current timestamped `Paystack-Signature` header against the raw request body (300-second timestamp window), with legacy `X-Paystack-Signature` support while Paystack still sends it. `transfer.success` debits withdrawals payable and credits the Paystack disbursement-balance asset account. `transfer.failed` reverses the reservation back to participant available rewards. `transfer.reversed` restores the participant's available reward balance, including if the reversal webhook arrives before the success webhook. Paystack may require a business-owner OTP; Finance can submit that code through the admin action, and the OTP is never stored. Each event is idempotently recorded and amount/currency/reference are checked before settlement.
 
