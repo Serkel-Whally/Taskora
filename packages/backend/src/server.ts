@@ -713,7 +713,7 @@ app.post("/api/v1/admin/withdrawals/:id/initiate", requireSession, requireAdmin(
       const result = await verified.json() as { status?: boolean; data?: { status?: string; transfer_code?: string } };
       if (result.status && result.data?.transfer_code) {
         await prisma.withdrawalRequest.update({ where: { id }, data: { providerTransferCode: result.data.transfer_code, providerStatus: result.data.status ?? "PENDING" } });
-        return response.json({ message: "Existing Paystack transfer located. Final settlement is still confirmed by webhook.", status: result.data.status ?? "pending", reference });
+        return response.json({ message: "Existing Paystack transfer located. Final settlement is still confirmed by webhook.", status: result.data.status ?? "pending", reference, transferCode: result.data.transfer_code });
       }
     }
   }
@@ -736,7 +736,7 @@ app.post("/api/v1/admin/withdrawals/:id/initiate", requireSession, requireAdmin(
       metadata: { provider: "PAYSTACK", reference, transferCode: providerResult.data.transfer_code, amountPesewas: withdrawal.amountPesewas.toString() },
     }}),
   ]);
-  response.status(202).json({ message: "Payout submitted. The withdrawal remains processing until a verified final webhook arrives.", reference, providerStatus: providerResult.data.status ?? "PENDING" });
+  response.status(202).json({ message: "Payout submitted. The withdrawal remains processing until a verified final webhook arrives.", reference, transferCode: providerResult.data.transfer_code, providerStatus: providerResult.data.status ?? "PENDING" });
 }));
 
 app.post("/api/v1/withdrawals", requireSession, asyncRoute(async (request, response) => {
