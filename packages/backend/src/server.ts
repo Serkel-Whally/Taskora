@@ -305,6 +305,26 @@ app.post("/api/v1/admin/campaigns/:id/funding/manual", requireSession, requireAd
         verified: true,
         payload: { evidenceUrl: parsed.data.evidenceUrl, note: parsed.data.note, verifiedByAdminId: (request as AuthRequest).auth!.adminId! },
       }});
+      const bank = await tx.ledgerAccount.upsert({
+        where: { code: "TASKORA_BANK_SETTLEMENT_GHS" },
+        create: { code: "TASKORA_BANK_SETTLEMENT_GHS", name: "Verified bank settlements", type: "ASSET", currency: "GHS" },
+        update: {},
+      });
+      const campaignFunds = await tx.ledgerAccount.upsert({
+        where: { code: `CAMPAIGN_FUNDS_GHS:${campaign.id}` },
+        create: { code: `CAMPAIGN_FUNDS_GHS:${campaign.id}`, name: `Client campaign funds — ${campaign.name}`, type: "LIABILITY", currency: "GHS" },
+        update: {},
+      });
+      await tx.ledgerTransaction.create({ data: {
+        reference: `FND-${parsed.data.providerReference}`,
+        description: `Verified campaign funding: ${campaign.name}`,
+        idempotencyKey: `campaign-funding:${parsed.data.providerReference}`,
+        sourceType: "CAMPAIGN_FUNDING", sourceId: campaign.id,
+        entries: { create: [
+          { accountId: bank.id, side: "DEBIT", amountPesewas: amount },
+          { accountId: campaignFunds.id, side: "CREDIT", amountPesewas: amount },
+        ] },
+      }});
       await tx.auditLog.create({ data: {
         adminId: (request as AuthRequest).auth!.adminId!,
         action: "CAMPAIGN_FUNDING_RECORDED",
@@ -367,7 +387,7 @@ app.post("/api/v1/admin/tasks/:id/publish", requireSession, requireAdmin([AdminR
     const reserved = await tx.$executeRaw`UPDATE "Campaign"
       SET "reservedPesewas" = "reservedPesewas" + ${reserve}
       WHERE "id" = ${task.campaignId}
-        AND ("fundedPesewas" - "reservedPesewas") >= ${reserve}`;
+        AND ("fundedPesewas" - "reservedPesewas" - "spentPesewas") >= ${reserve}`;
     if (reserved !== 1) throw new Error("CAMPAIGN_NOT_FUNDED");
     return tx.task.update({ where: { id: task.id }, data: {
       status: TaskStatus.PUBLISHED,
@@ -663,20 +683,34 @@ app.post("/api/v1/admin/submissions/:id/review", requireSession, requireAdmin([A
         },
         update: {},
       });
-      const rewardExpense = await tx.ledgerAccount.upsert({
-        where: { code: "TASKORA_REWARD_EXPENSE_GHS" },
-        create: { code: "TASKORA_REWARD_EXPENSE_GHS", name: "Participant reward expense", type: "EXPENSE", currency: "GHS" },
+      const campaignFunds = await tx.ledgerAccount.upsert({
+        where: { code: `CAMPAIGN_FUNDS_GHS:${submission.participation.task.campaignId}` },
+        create: {
+          code: `CAMPAIGN_FUNDS_GHS:${submission.participation.task.campaignId}`,
+          name: `Client campaign funds — ${submission.participation.task.title}`,
+          type: "LIABILITY", currency: "GHS",
+        },
         update: {},
       });
+      const campaignSpend = await tx.$executeRaw`UPDATE "Campaign"
+        SET "reservedPesewas" = "reservedPesewas" - ${amount},
+            "spentPesewas" = "spentPesewas" + ${amount}
+        WHERE "id" = ${submission.participation.task.campaignId}
+          AND "reservedPesewas" >= ${amount}`;
+      const taskSpend = await tx.$executeRaw`UPDATE "Task"
+        SET "reservedBudgetPesewas" = "reservedBudgetPesewas" - ${amount},
+            "rewardedPesewas" = "rewardedPesewas" + ${amount}
+        WHERE "id" = ${submission.participation.task.id}
+          AND "reservedBudgetPesewas" >= ${amount}`;
+      if (campaignSpend !== 1 || taskSpend !== 1) throw new Error("REWARD_RESERVATION_MISMATCH");
       await tx.ledgerTransaction.create({
         data: {
           reference: `RWD-${submissionId}`,
           description: `Approved task reward: ${submission.participation.task.title}`,
           idempotencyKey: `submission-approved:${submissionId}`,
-          sourceType: "SUBMISSION_REWARD",
-          sourceId: submissionId,
+          sourceType: "SUBMISSION_REWARD", sourceId: submissionId,
           entries: { create: [
-            { accountId: rewardExpense.id, side: "DEBIT", amountPesewas: amount },
+            { accountId: campaignFunds.id, side: "DEBIT", amountPesewas: amount },
             { accountId: available.id, side: "CREDIT", amountPesewas: amount },
           ] },
         },
