@@ -34,3 +34,11 @@ The first milestone establishes the monorepo and a responsive participant market
 
 ## Important before launch
 Production authentication, PostgreSQL persistence, admin RBAC, a double-entry pesewa ledger, campaign funding controls, provider-confirmed payouts, privacy/consent workflows, and security testing are required before accepting real users or paying rewards.
+
+## Authentication configuration
+
+Create `packages/backend/.env` from its example and configure a real PostgreSQL connection. Create `apps/admin/.env.local` and `apps/web/.env.local` from their examples, setting `NEXT_PUBLIC_API_URL` to the API origin.
+
+For production email verification, configure `RESEND_API_KEY`, `EMAIL_FROM` (a verified sender), and `WEB_ORIGIN` in the backend environment. Production registration intentionally fails closed if email delivery is not configured. Development returns a verification token in the registration response.
+
+Admin bootstrap seeding reads `packages/backend/.env`. Set a unique password of at least 12 characters before running the seed command. Do not commit environment files or use the example credentials in production.
