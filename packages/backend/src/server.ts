@@ -554,7 +554,7 @@ app.get("/api/v1/payout-recipients", requireSession, asyncRoute(async (request, 
   if (!userId) return response.status(403).json({ error: "PARTICIPANT_ACCOUNT_REQUIRED" });
   const recipients = await prisma.payoutRecipient.findMany({
     where: { userId, active: true }, orderBy: { createdAt: "desc" },
-    select: { id: true, recipientName: true, maskedPhone: true, telco: true, verifiedAt: true, createdAt: true },
+    select: { id: true, recipientName: true, maskedPhone: true, telco: true, createdAt: true },
   });
   response.json({ recipients });
 }));
