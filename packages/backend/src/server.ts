@@ -62,7 +62,7 @@ const createTaskSchema = z.object({
   submissionSchema: z.record(z.string(), z.any()).default({}),
 }).strict();
 const submitSchema = z.object({
-  answers: z.record(z.string(), z.unknown()).optional(),
+  answers: z.record(z.string(), z.any()).optional(),
   evidence: z.array(z.object({
     type: z.enum(["url", "text", "file"]),
     value: z.string().trim().min(1).max(2000),
