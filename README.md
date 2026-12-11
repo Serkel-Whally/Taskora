@@ -13,32 +13,58 @@ Taskora is a centrally managed digital task marketplace launching in Ghana. Peop
 
 ## Repository structure
 - `apps/web`: participant-facing Next.js application.
-- `apps/admin`: reserved for the separate operations dashboard.
-- `packages/backend`: API and business logic (next foundation milestone).
-- `packages/database`: PostgreSQL schema and migrations (next foundation milestone).
-- `packages/shared`: shared contracts and validation (next foundation milestone).
-- `docs`: product, architecture, security, and delivery documentation.
+- `apps/admin`: separate operations dashboard.
+- `packages/backend`: Express API and business logic.
+- `packages/database`: PostgreSQL Prisma schema and seed.
+- `packages/shared`: shared contracts and validation.
+- `docs`: product, architecture, security, API and delivery documentation.
 
 ## Development
+
 Requirements: Node.js 20.9+ and npm 10+.
 
 ```bash
 npm install
+npm run db:generate
 npm run dev
 ```
 
-The participant app runs at http://localhost:3000.
+The participant app runs at http://localhost:3000. The API defaults to http://localhost:4000. The admin app runs at http://localhost:3001.
 
-## Current implementation status
-The first milestone establishes the monorepo and a responsive participant marketplace preview with sample tasks. Sample tasks and balances are demonstration data only; no real accounts, submissions, wallet credits, or payouts are processed yet.
+## Current implementation
 
-## Important before launch
-Production authentication, PostgreSQL persistence, admin RBAC, a double-entry pesewa ledger, campaign funding controls, provider-confirmed payouts, privacy/consent workflows, and security testing are required before accepting real users or paying rewards.
+- Participant registration, login and email verification.
+- Task browsing, claiming, submission and task history API.
+- Admin review and funded reward crediting.
+- Integer-pesewa double-entry ledger and participant wallet.
+- Paystack Ghana mobile-money recipient registration and payout workflow, including Finance initiation, optional business OTP, signed webhooks, failed payout reversals and withdrawal history.
 
-## Authentication configuration
+Some admin overview metrics, sample task rows and parts of the task-management UI remain demonstration content. A source-code implementation does not mean the production service or payment provider has been configured or activated.
 
-Create `packages/backend/.env` from its example and configure a real PostgreSQL connection. Create `apps/admin/.env.local` and `apps/web/.env.local` from their examples, setting `NEXT_PUBLIC_API_URL` to the API origin.
+## Backend environment
 
-For production email verification, configure `RESEND_API_KEY`, `EMAIL_FROM` (a verified sender), and `WEB_ORIGIN` in the backend environment. Production registration intentionally fails closed if email delivery is not configured. Development returns a verification token in the registration response.
+Copy `packages/backend/.env.example` to `packages/backend/.env` and set a real PostgreSQL connection, session secret, email settings and the following payout secrets when testing Paystack:
 
-Admin bootstrap seeding reads `packages/backend/.env`. Set a unique password of at least 12 characters before running the seed command. Do not commit environment files or use the example credentials in production.
+- `PAYOUT_TOKEN_ENCRYPTION_KEY`: base64-encoded 32-byte key. Generate with `openssl rand -base64 32`. Back it up securely; losing it makes saved encrypted recipient codes unusable.
+- `PAYSTACK_SECRET_KEY`: keep the Paystack test or live secret key in the backend only.
+- `PAYSTACK_WEBHOOK_SECRET`: Paystack's webhook signing secret from the Dashboard.
+
+Set `WEB_ORIGIN`, `ADMIN_ORIGIN`, `RESEND_API_KEY` and `EMAIL_FROM` for production. Production registration fails closed if email verification is not configured. Never commit environment files or expose provider secrets in either frontend.
+
+## Database changes
+
+The Prisma schema is the source of truth. Generate the client with `npm run db:generate`. For local development, apply schema changes to a disposable development database with:
+
+```bash
+npx prisma db push --schema packages/database/prisma/schema.prisma
+```
+
+There is not yet a reviewed production migration history in this repository. Do not run schema push blindly against production; prepare and review a proper migration and backup the database first.
+
+## Payment safety
+
+Withdrawal requests reserve funds in the ledger. Finance must initiate a Paystack transfer. A payout is marked paid only after a valid signed provider webhook; failed or reversed transfers restore participant funds through compensating ledger entries. Test credentials and end-to-end test transfers are required before enabling production payouts.
+
+## Before public launch
+
+Complete production database migrations and backups, configure and activate Paystack Ghana disbursements, verify webhook delivery and payout reconciliation, connect remaining admin operations, complete privacy/consent and Ghana legal/tax reviews, and add automated integration/security tests. See [docs/DELIVERY-STATUS.md](docs/DELIVERY-STATUS.md) and [docs/API.md](docs/API.md).
