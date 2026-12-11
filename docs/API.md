@@ -19,7 +19,7 @@ Passwords are hashed with bcrypt. Sessions use random opaque tokens; only SHA-25
 
 | Method | Route | Access | Purpose |
 |---|---|---|---|
-| GET | `/tasks` | Public | List published, unexpired tasks |
+| GET | `/tasks` | Public | List published, unexpired tasks with remaining capacity |
 | GET | `/admin/campaigns` | Super admin, operations, finance | List campaigns |
 | POST | `/admin/campaigns` | Super admin, operations | Create campaign with agreed budget |
 | POST | `/admin/campaigns/:id/funding/manual` | Super admin, finance | Record a manually verified external settlement |
@@ -31,6 +31,20 @@ Amounts are integer pesewas. A task publication transaction reserves `rewardPese
 
 Manual funding is an operations control, not a payment integration. Finance staff must independently verify the external settlement and evidence before recording it. The endpoint does not receive or validate funds itself. A production payment integration must verify provider signatures, reconcile settlements, and create the corresponding immutable ledger entries before public use.
 
+## Participant participation and submissions
+
+| Method | Route | Access | Purpose |
+|---|---|---|---|
+| GET | `/my/tasks` | Participant session | List the signed-in participant's claimed tasks and submission states |
+| POST | `/tasks/:id/participate` | Participant session | Claim one slot on a published task |
+| POST | `/participations/:id/submit` | Owning participant | Submit structured answers and/or evidence |
+| GET | `/admin/submissions` | Super admin, operations, support | Review queue; optional status filter |
+| POST | `/admin/submissions/:id/review` | Super admin, operations | Approve or reject submitted work with a reason for rejection |
+
+Claiming uses a conditional SQL increment and creates the participant record and draft submission in one database transaction. The unique task/user constraint prevents a participant claiming the same task twice; the capacity update rolls back if that constraint is hit. Submissions are limited to 20 KB of structured text/evidence metadata. File uploads are not enabled. Once submitted, work is locked unless a future explicit reopen workflow is added.
+
+Admin decisions are persisted in the submission, review history, and audit log. Approval records the task's reward amount as approved metadata only; it does **not** credit a wallet or trigger a payout. Reward settlement remains unavailable until the append-only ledger and verified payment flow exist.
+
 ## Local bootstrap
 
 - Copy `packages/backend/.env.example` to `packages/backend/.env`.
@@ -41,4 +55,4 @@ Manual funding is an operations control, not a payment integration. Finance staf
 
 ## Not implemented yet
 
-Participant task claiming and submission endpoints, submission review, reward posting, a double-entry ledger service, withdrawal processing, provider webhooks, password reset, verification-email resend, MFA, file uploads, and comprehensive automated tests. The UI must not imply that a reward or payout exists until these services are implemented and verified.
+Reward posting, a double-entry ledger service, withdrawal processing, provider webhooks, password reset, verification-email resend, MFA, secure file uploads, participant appeal/reopen workflow, and comprehensive automated tests. The UI must not imply that a reward or payout exists until these services are implemented and verified.
