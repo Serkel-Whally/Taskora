@@ -1,4 +1,5 @@
-import "dotenv/config";
+import dotenv from "dotenv";
+dotenv.config({ path: "../backend/.env" });
 import { PrismaClient, AdminRole } from "@prisma/client";
 import bcrypt from "bcryptjs";
 
