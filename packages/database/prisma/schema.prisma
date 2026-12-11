@@ -54,6 +54,7 @@ enum WithdrawalStatus {
   PROCESSING
   PAID
   FAILED
+  REVERSED
   CANCELLED
 }
 
@@ -72,6 +73,7 @@ model User {
   sessions       Session[]
   verificationToken EmailVerificationToken?
   withdrawals   WithdrawalRequest[]
+  payoutRecipients PayoutRecipient[]
   @@index([status, createdAt])
 }
 
@@ -234,12 +236,36 @@ model WithdrawalRequest {
   destinationToken  String
   destinationTokenHash String
   providerReference String?          @unique
+  providerTransferCode String?
+  providerStatus     String?
+  payoutRecipientId String?
+  payoutRecipient   PayoutRecipient? @relation(fields: [payoutRecipientId], references: [id])
   idempotencyKey    String           @unique
   requestedAt       DateTime         @default(now())
   processedAt       DateTime?
   user              User             @relation(fields: [userId], references: [id])
   @@index([userId, requestedAt])
   @@index([status, requestedAt])
+}
+
+model PayoutRecipient {
+  id                         String   @id @default(cuid())
+  userId                     String
+  provider                   String   @default("PAYSTACK")
+  providerRecipientCode      String
+  providerRecipientCodeHash  String   @unique
+  phoneHash                  String
+  recipientName              String
+  maskedPhone                String
+  telco                      String
+  active                     Boolean  @default(true)
+  verifiedAt                 DateTime?
+  createdAt                  DateTime @default(now())
+  updatedAt                  DateTime @updatedAt
+  user                       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  withdrawals                WithdrawalRequest[]
+  @@unique([userId, phoneHash])
+  @@index([userId, active])
 }
 
 model PaymentRecord {
