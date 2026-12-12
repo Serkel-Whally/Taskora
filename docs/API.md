@@ -1,6 +1,6 @@
 # Taskora API — current foundation
 
-Base path: `/api/v1`. The API is the authority for identity, permissions, task state and campaign funding. Browser clients must use credentialed requests and the configured API origin.
+Base path: `/api/v1`. The API is the authority for identity, permissions, task state and campaign funding. Browser clients must use credentialed requests and the configured API origin.\n\nHealth probes: `GET /health` is a liveness check; `GET /health/ready` verifies PostgreSQL connectivity and returns 503 while the database is unavailable. Configure the hosting platform's readiness/health check to use `/health/ready`.
 
 ## Authentication
 
