@@ -2,11 +2,11 @@
 
 ## Current deployment state
 
-Taskora does not yet have a dedicated Render API service or PostgreSQL database in the connected Render workspace. Do not reuse the existing unrelated services. The API is prepared for a Render Node web service, but deployment must wait until a PostgreSQL connection and production origins are available.
+A dedicated Taskora API service is now deployed on Render Free in Frankfurt at `https://taskora-api-dxws.onrender.com`. The API process starts successfully, but no PostgreSQL database is attached and the service is not ready for participant/admin traffic yet. Do not reuse the unrelated existing Render services.
 
 ## Render API service
 
-Create a new Node web service from `https://github.com/Serkel-Whally/Taskora`:
+Existing Render service: `taskora-api` — [Dashboard](https://dashboard.render.com/web/srv-dceo7qmq1p3s73f6k18g). It is linked to `main` and deploys the repository's Node API.
 
 - Branch: `main`
 - Runtime: Node
