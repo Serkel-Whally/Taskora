@@ -172,6 +172,16 @@ const requireAdmin = (roles: AdminRole[] = [AdminRole.SUPER_ADMIN, AdminRole.OPE
 app.get("/health", (_request, response) => response.status(200).json({
   status: "ok", service: "taskora-api", environment: process.env.NODE_ENV ?? "development", timestamp: new Date().toISOString(),
 }));
+
+// Render and other orchestrators should use readiness, not liveness, before routing traffic.
+app.get("/health/ready", async (_request, response) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    return response.status(200).json({ status: "ready", service: "taskora-api", database: "connected" });
+  } catch {
+    return response.status(503).json({ status: "not_ready", service: "taskora-api", database: "unavailable" });
+  }
+});
 app.get("/api/v1", (_request, response) => response.json({ name: "Taskora API", version: "v1", status: "foundation" }));
 
 app.post("/api/v1/auth/register", authLimiter, asyncRoute(async (request, response) => {
@@ -1153,7 +1163,7 @@ app.use((error: unknown, _request: Request, response: Response, _next: NextFunct
   response.status(500).json({ error: "INTERNAL_SERVER_ERROR", message: "Something went wrong. Please try again." });
 });
 
-const server = app.listen(port, () => console.log(`Taskora API listening on port ${port}`));
+const server = app.listen(port, "0.0.0.0", () => console.log(`Taskora API listening on 0.0.0.0:${port}`));
 async function shutdown() {
   server.close();
   await prisma.$disconnect();
