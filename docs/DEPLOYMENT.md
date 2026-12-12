@@ -13,6 +13,7 @@ Create a new Node web service from `https://github.com/Serkel-Whally/Taskora`:
 - Region: Frankfurt (choose the same region as the database)
 - Plan: Free for a non-production smoke test only; choose a persistent paid plan before relying on it for production.
 - Build command: `npm install && npm run db:generate && npm run build:api`
+- Build environment: set `NPM_CONFIG_INCLUDE=dev` so TypeScript and type packages are installed even though `NODE_ENV=production` is set for the runtime.
 - Start command: `npm run start --workspace @taskora/backend`
 - Health check path: `/health/ready`
 
@@ -20,7 +21,9 @@ The API binds to `0.0.0.0` and Render's `PORT`. `/health` is a liveness probe; `
 
 ## Database
 
-Taskora requires PostgreSQL. Use a managed PostgreSQL instance in the same region as the API. Do not point Taskora at the MongoDB database used by a different project.\n\nFor a no-cost development/test database, Neon Free is a better fit than Render Free Postgres: Neon currently lists 1 GB storage and 100 compute-hours per project each month, with compute scaling to zero after inactivity. It is still a limited free tier, not a production database; monitor its compute/egress limits and arrange durable backups before any real participant balances are stored. Render Free Postgres expires after 30 days and has no backups, so do not use it for Taskora data you need to retain. See [Neon Free plan limits](https://neon.com/docs/introduction/plans) and [Render free-instance limits](https://render.com/docs/free).
+Taskora requires PostgreSQL. Use a managed PostgreSQL instance in the same region as the API. Do not point Taskora at the MongoDB database used by a different project.
+
+For a no-cost development/test database, Neon Free is a better fit than Render Free Postgres: Neon currently lists 1 GB storage and 100 compute-hours per project each month, with compute scaling to zero after inactivity. It is still a limited free tier, not a production database; monitor its compute/egress limits and arrange durable backups before any real participant balances are stored. Render Free Postgres expires after 30 days and has no backups, so do not use it for Taskora data you need to retain. See [Neon Free plan limits](https://neon.com/docs/introduction/plans) and [Render free-instance limits](https://render.com/docs/free).
 
 This repository currently has a Prisma schema but no reviewed production migration history. For an isolated disposable test database only, apply the current schema with:
 
@@ -39,6 +42,7 @@ Set these in the Render service Environment settings. Never commit real values.
 | Variable | Value / purpose |
 | --- | --- |
 | `NODE_ENV` | `production` |
+| `NPM_CONFIG_INCLUDE` | `dev` (keeps build-time TypeScript/type packages installed when production mode is set) |
 | `DATABASE_URL` | PostgreSQL connection string; use the provider's private/internal URL when supported |
 | `WEB_ORIGIN` | Exact deployed participant-app origin, including scheme |
 | `ADMIN_ORIGIN` | Exact deployed admin-app origin, including scheme |
