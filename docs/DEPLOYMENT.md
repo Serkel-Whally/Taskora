@@ -20,7 +20,7 @@ The API binds to `0.0.0.0` and Render's `PORT`. `/health` is a liveness probe; `
 
 ## Database
 
-Taskora requires PostgreSQL. Use a managed PostgreSQL instance in the same region as the API. Do not point Taskora at the MongoDB database used by a different project.
+Taskora requires PostgreSQL. Use a managed PostgreSQL instance in the same region as the API. Do not point Taskora at the MongoDB database used by a different project.\n\nFor a no-cost development/test database, Neon Free is a better fit than Render Free Postgres: Neon currently lists 1 GB storage and 100 compute-hours per project each month, with compute scaling to zero after inactivity. It is still a limited free tier, not a production database; monitor its compute/egress limits and arrange durable backups before any real participant balances are stored. Render Free Postgres expires after 30 days and has no backups, so do not use it for Taskora data you need to retain. See [Neon Free plan limits](https://neon.com/docs/introduction/plans) and [Render free-instance limits](https://render.com/docs/free).
 
 This repository currently has a Prisma schema but no reviewed production migration history. For an isolated disposable test database only, apply the current schema with:
 
