@@ -40,7 +40,6 @@ Set these in the Render service Environment settings. Never commit real values.
 | --- | --- |
 | `NODE_ENV` | `production` |
 | `DATABASE_URL` | PostgreSQL connection string; use the provider's private/internal URL when supported |
-| `SESSION_SECRET` | Unique cryptographically random secret, at least 32 bytes |
 | `WEB_ORIGIN` | Exact deployed participant-app origin, including scheme |
 | `ADMIN_ORIGIN` | Exact deployed admin-app origin, including scheme |
 | `RESEND_API_KEY` | Resend test key for email verification testing, then production key |
