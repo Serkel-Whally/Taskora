@@ -6,7 +6,7 @@
 - [x] Product, architecture, security and API documentation
 
 ## Milestone 2 — identity, task operations and reward accounting
-- [x] Express API with secure HTTP defaults and health endpoint
+- [x] Express API with secure HTTP defaults, liveness endpoint and PostgreSQL readiness probe
 - [x] Participant registration, login, email verification and secure cookie sessions
 - [x] Admin authentication and server-side role enforcement
 - [x] PostgreSQL Prisma schema for users, campaigns, tasks, submissions, ledger and withdrawals
@@ -28,9 +28,9 @@
 - [x] Idempotent success, failure and reversal ledger handling
 - [x] Participant withdrawal history and Finance payout queue
 
-## Verification and current limitations
+- [x] Render deployment runbook with environment checklist, health check, database setup and Paystack test-mode acceptance sequence\n\n## Verification and current limitations
 - GitHub Actions run `48812628096` on commit `6303fe99` passed dependency installation, Prisma Client generation, workspace typechecking, application/API builds and Prisma schema validation. The subsequent wallet-copy-only commit `81a381ad` has its own CI run queued.
-- No live Taskora deployment, production database migration, Paystack account activation, real payout, webhook delivery or end-to-end settlement has been verified.
+- No dedicated Taskora Render API service or PostgreSQL instance exists in the connected Render workspace; unrelated existing services were left untouched. No live Taskora deployment, production database migration, Paystack account activation, real payout, webhook delivery or end-to-end settlement has been verified.
 - The repository does not yet contain a reviewed Prisma migration history. Apply schema changes carefully to the target database before deploying the updated API.
 - Some admin sections, overview metrics and task creation preview remain sample/demo UI and are not fully wired to live API data.
 - Automated integration tests, periodic provider-balance reconciliation, secure file uploads, password reset, MFA, participant appeals and support workflows remain outstanding.
