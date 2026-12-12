@@ -53,11 +53,13 @@ Set these in the Render service Environment settings. Never commit real values.
 
 Generate the encryption key locally with `openssl rand -base64 32`. Generate the session secret with a cryptographically secure password generator. Back up the payout encryption key securely: losing it makes stored encrypted recipient codes unusable. Do not send secrets in chat or commit them to GitHub.
 
-Run the admin bootstrap command only after the database schema is applied and the bootstrap variables are set:
+After the schema is applied and the bootstrap variables are set, seed the initial Super Admin and default task categories:
 
 ```bash
-npm run admin:provision --workspace @taskora/backend
+npm run db:seed
 ```
+
+The seed operation upserts the administrator identified by `ADMIN_BOOTSTRAP_EMAIL`; rerunning it also resets that administrator's password to the configured bootstrap password. Keep the bootstrap password secret and rotate it after first login.
 
 ## Frontend configuration
 
