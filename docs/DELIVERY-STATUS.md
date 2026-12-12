@@ -31,7 +31,7 @@
 - [x] Render deployment runbook with environment checklist, health check, database setup and Paystack test-mode acceptance sequence
 
 ## Verification and current limitations
-- GitHub Actions run `48812628096` on commit `6303fe99` passed dependency installation, Prisma Client generation, workspace typechecking, application/API builds and Prisma schema validation. The subsequent wallet-copy-only commit `81a381ad` has its own CI run queued.
+- GitHub Actions run `49003787124` on commit `8433dee1` passed dependency installation, Prisma Client generation, workspace typechecking, application/API builds and Prisma schema validation. The incremental Paystack top-up reconciliation fix also passed in run `49003689837`.
 - [x] Dedicated Render Free API service created in Frankfurt; build and deployment reached `live`, and application logs confirm the API binds to `0.0.0.0:10000`.
 - The API has no PostgreSQL database configured yet; readiness, registration, task workflows, wallets and payouts cannot be considered operational until a database and required secrets/origins are configured. Existing unrelated Render services were left untouched.
 - No production database migration, Paystack account activation, real payout, webhook delivery or end-to-end settlement has been verified.
