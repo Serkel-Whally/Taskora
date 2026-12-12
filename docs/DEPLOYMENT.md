@@ -54,7 +54,7 @@ Set these in the Render service Environment settings. Never commit real values.
 | `PAYSTACK_SECRET_KEY` | Paystack test secret key for test mode; never a live key during acceptance testing |
 | `PAYSTACK_WEBHOOK_SECRET` | The signing secret configured for the Paystack webhook |
 
-Generate the encryption key locally with `openssl rand -base64 32`. Generate the session secret with a cryptographically secure password generator. Back up the payout encryption key securely: losing it makes stored encrypted recipient codes unusable. Do not send secrets in chat or commit them to GitHub.
+Generate the encryption key locally with `openssl rand -base64 32`. Back up the payout encryption key securely: losing it makes stored encrypted recipient codes unusable. Do not send secrets in chat or commit them to GitHub.
 
 After the schema is applied and the bootstrap variables are set, seed the initial Super Admin and default task categories:
 
