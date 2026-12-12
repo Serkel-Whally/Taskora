@@ -67,4 +67,4 @@ Withdrawal requests reserve funds in the ledger. Finance must initiate a Paystac
 
 ## Before public launch
 
-Complete production database migrations and backups, configure and activate Paystack Ghana disbursements, verify webhook delivery and payout reconciliation, connect remaining admin operations, complete privacy/consent and Ghana legal/tax reviews, and add automated integration/security tests. See [docs/DELIVERY-STATUS.md](docs/DELIVERY-STATUS.md) and [docs/API.md](docs/API.md).
+Complete production database migrations and backups, configure and activate Paystack Ghana disbursements, verify webhook delivery and payout reconciliation, connect remaining admin operations, complete privacy/consent and Ghana legal/tax reviews, and add automated integration/security tests. See [docs/DELIVERY-STATUS.md](docs/DELIVERY-STATUS.md), [docs/API.md](docs/API.md), and the [deployment and Paystack test-mode runbook](docs/DEPLOYMENT.md).
