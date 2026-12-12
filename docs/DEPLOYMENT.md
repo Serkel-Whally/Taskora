@@ -2,7 +2,7 @@
 
 ## Current deployment state
 
-A dedicated Taskora API service is now deployed on Render Free in Frankfurt at `https://taskora-api-dxws.onrender.com`. The API process starts successfully, but no PostgreSQL database is attached and the service is not ready for participant/admin traffic yet. Do not reuse the unrelated existing Render services.
+A dedicated Taskora API service is now deployed on Render Free in Frankfurt at `https://taskora-api-dxws.onrender.com`. The API process starts successfully, but no PostgreSQL database is attached and the service is not ready for participant/admin traffic yet. At the time of this update, only `NODE_ENV` and `NPM_CONFIG_INCLUDE` are configured on the Render service; database, frontend origins, email and Paystack secrets remain outstanding. The Render service is still using its default TCP health check; set its HTTP health-check path to `/health/ready` after PostgreSQL is connected. Do not reuse the unrelated existing Render services.
 
 ## Render API service
 
