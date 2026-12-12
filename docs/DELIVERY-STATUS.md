@@ -28,9 +28,13 @@
 - [x] Idempotent success, failure and reversal ledger handling
 - [x] Participant withdrawal history and Finance payout queue
 
-- [x] Render deployment runbook with environment checklist, health check, database setup and Paystack test-mode acceptance sequence\n\n## Verification and current limitations
+- [x] Render deployment runbook with environment checklist, health check, database setup and Paystack test-mode acceptance sequence
+
+## Verification and current limitations
 - GitHub Actions run `48812628096` on commit `6303fe99` passed dependency installation, Prisma Client generation, workspace typechecking, application/API builds and Prisma schema validation. The subsequent wallet-copy-only commit `81a381ad` has its own CI run queued.
-- [x] Dedicated Render Free API service created in Frankfurt; build and deployment reached `live`, and application logs confirm the API binds to `0.0.0.0:10000`.\n- The API has no PostgreSQL database configured yet; readiness, registration, task workflows, wallets and payouts cannot be considered operational until a database and required secrets/origins are configured. Existing unrelated Render services were left untouched.\n- No production database migration, Paystack account activation, real payout, webhook delivery or end-to-end settlement has been verified.
+- [x] Dedicated Render Free API service created in Frankfurt; build and deployment reached `live`, and application logs confirm the API binds to `0.0.0.0:10000`.
+- The API has no PostgreSQL database configured yet; readiness, registration, task workflows, wallets and payouts cannot be considered operational until a database and required secrets/origins are configured. Existing unrelated Render services were left untouched.
+- No production database migration, Paystack account activation, real payout, webhook delivery or end-to-end settlement has been verified.
 - The repository does not yet contain a reviewed Prisma migration history. Apply schema changes carefully to the target database before deploying the updated API.
 - Some admin sections, overview metrics and task creation preview remain sample/demo UI and are not fully wired to live API data.
 - Automated integration tests, periodic provider-balance reconciliation, secure file uploads, password reset, MFA, participant appeals and support workflows remain outstanding.
