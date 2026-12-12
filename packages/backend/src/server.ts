@@ -679,9 +679,15 @@ app.post("/api/v1/admin/paystack-balance/topups", requireSession, requireAdmin([
       });
       const bank = await tx.ledgerAccount.findUnique({ where: { code: "TASKORA_BANK_SETTLEMENT_GHS" } });
       if (!bank) throw new Error("BANK_SETTLEMENT_ACCOUNT_MISSING");
-      const bankEntries = await tx.ledgerEntry.findMany({ where: { accountId: bank.id } });
+      const [paystackEntries, bankEntries] = await Promise.all([
+        tx.ledgerEntry.findMany({ where: { accountId: paystack.id } }),
+        tx.ledgerEntry.findMany({ where: { accountId: bank.id } }),
+      ]);
+      const paystackLedger = paystackEntries.reduce((total, entry) => total + (entry.side === "DEBIT" ? entry.amountPesewas : -entry.amountPesewas), 0n);
       const bankLedger = bankEntries.reduce((total, entry) => total + (entry.side === "DEBIT" ? entry.amountPesewas : -entry.amountPesewas), 0n);
-      if (providerBalance < amount) throw new Error("PROVIDER_TOPUP_NOT_VISIBLE");
+      // The provider's live balance must exceed the previously recorded balance by
+      // at least this top-up; merely having enough cash in the account is not proof.
+      if (providerBalance < paystackLedger + amount) throw new Error("PROVIDER_TOPUP_NOT_VISIBLE");
       if (bankLedger < amount) throw new Error("BANK_LEDGER_FUNDS_INSUFFICIENT");
       await tx.ledgerTransaction.create({ data: {
         reference: `PST-TOPUP-${parsed.data.providerReference}`,
@@ -706,10 +712,11 @@ app.post("/api/v1/admin/paystack-balance/topups", requireSession, requireAdmin([
       }});
     }, { isolationLevel: "Serializable" });
   } catch (error) {
-    if (error instanceof Error && error.message === "PROVIDER_TOPUP_NOT_VISIBLE") return response.status(409).json({ error: "PROVIDER_TOPUP_NOT_VISIBLE", message: "Paystack's available GHS balance is below the amount being recorded. Reconcile the provider balance before recording the top-up." });
+    if (error instanceof Error && error.message === "PROVIDER_TOPUP_NOT_VISIBLE") return response.status(409).json({ error: "PROVIDER_TOPUP_NOT_VISIBLE", message: "Paystack's live GHS balance does not exceed the recorded ledger balance by the full top-up amount. Verify the transfer and reconcile before recording it." });
     if (error instanceof Error && error.message === "BANK_LEDGER_FUNDS_INSUFFICIENT") return response.status(409).json({ error: "BANK_LEDGER_FUNDS_INSUFFICIENT", message: "The Taskora bank-settlement ledger balance does not cover this transfer." });
     if (error instanceof Error && error.message === "BANK_SETTLEMENT_ACCOUNT_MISSING") return response.status(409).json({ error: "BANK_SETTLEMENT_ACCOUNT_MISSING" });
     if (error instanceof Error && error.message.includes("P2002")) return response.status(409).json({ error: "TOPUP_ALREADY_RECORDED" });
+    if (error instanceof Error && error.message.includes("P2034")) return response.status(409).json({ error: "TOPUP_RECONCILIATION_CONFLICT", message: "Another finance transaction changed the ledger. Refresh the Paystack balance and retry after reconciliation." });
     throw error;
   }
   response.status(201).json({ message: "Paystack balance top-up recorded after provider-balance and bank-ledger checks." });
