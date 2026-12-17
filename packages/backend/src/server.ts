@@ -13,13 +13,19 @@ const app = express();
 const port = Number(process.env.PORT ?? 4000);
 const sessionCookie = "taskora_session";
 const sessionDurationMs = 7 * 24 * 60 * 60 * 1000;
-const allowedOrigins = [process.env.WEB_ORIGIN, process.env.ADMIN_ORIGIN].filter((origin): origin is string => Boolean(origin));
+const normalizeOrigin = (value: string | undefined) => {
+  if (!value?.trim()) return null;
+  try { return new URL(value.trim()).origin; } catch { return null; }
+};
+const allowedOrigins = [normalizeOrigin(process.env.WEB_ORIGIN), normalizeOrigin(process.env.ADMIN_ORIGIN)].filter((origin): origin is string => Boolean(origin));
+const emailVerificationRequired = process.env.EMAIL_VERIFICATION_REQUIRED !== "false";
 
 app.disable("x-powered-by");
+app.set("trust proxy", 1);
 app.use(helmet());
 app.use(cors({
   origin(origin, callback) {
-    if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
+    if (!origin || allowedOrigins.includes(normalizeOrigin(origin) ?? "")) return callback(null, true);
     return callback(new Error("Origin is not allowed by Taskora API CORS policy."));
   },
   credentials: true,
@@ -27,7 +33,7 @@ app.use(cors({
 app.use("/api/v1/webhooks/paystack", express.raw({ type: "application/json", limit: "1mb" }));
 app.use(express.json({ limit: "1mb" }));
 app.use((request, response, next) => {
-  if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method) && request.headers.origin && !allowedOrigins.includes(request.headers.origin)) {
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method) && request.headers.origin && !allowedOrigins.includes(normalizeOrigin(request.headers.origin) ?? "")) {
     return response.status(403).json({ error: "ORIGIN_NOT_ALLOWED" });
   }
   return next();
@@ -187,24 +193,25 @@ app.get("/api/v1", (_request, response) => response.json({ name: "Taskora API", 
 app.post("/api/v1/auth/register", authLimiter, asyncRoute(async (request, response) => {
   const parsed = registerSchema.safeParse(request.body);
   if (!parsed.success) return response.status(400).json({ error: "VALIDATION_ERROR", details: parsed.error.flatten() });
-  if (process.env.NODE_ENV === "production" && (!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM || !process.env.WEB_ORIGIN)) {
+  if (emailVerificationRequired && process.env.NODE_ENV === "production" && (!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM || !process.env.WEB_ORIGIN)) {
     return response.status(503).json({ error: "EMAIL_NOT_CONFIGURED", message: "Registration is temporarily unavailable while email verification is configured." });
   }
   const existing = await prisma.user.findUnique({ where: { email: parsed.data.email } });
   if (existing) return response.status(409).json({ error: "EMAIL_IN_USE", message: "An account with this email already exists." });
-  const token = issueToken();
+  const token = emailVerificationRequired ? issueToken() : null;
   const user = await prisma.user.create({
     data: {
       email: parsed.data.email,
       fullName: parsed.data.fullName,
       passwordHash: await bcrypt.hash(parsed.data.password, 12),
-      status: UserStatus.PENDING,
-      verificationToken: { create: { tokenHash: hash(token), expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000) } },
+      status: emailVerificationRequired ? UserStatus.PENDING : UserStatus.ACTIVE,
+      ...(token ? { verificationToken: { create: { tokenHash: hash(token), expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000) } } } : {}),
+      ...(!emailVerificationRequired ? { emailVerifiedAt: new Date() } : {}),
     },
     select: { id: true, email: true, fullName: true, status: true },
   });
-  if (process.env.NODE_ENV === "production") {
-    const verificationUrl = `${process.env.WEB_ORIGIN}/verify-email?token=${encodeURIComponent(token)}`;
+  if (emailVerificationRequired && process.env.NODE_ENV === "production") {
+    const verificationUrl = `${normalizeOrigin(process.env.WEB_ORIGIN)}/verify-email?token=${encodeURIComponent(token!)}`;
     const emailResponse = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, "Content-Type": "application/json" },
@@ -222,12 +229,10 @@ app.post("/api/v1/auth/register", authLimiter, asyncRoute(async (request, respon
     }
   }
   response.status(201).json({
-    message: "Account created. Verify your email before signing in.",
+    message: emailVerificationRequired ? "Account created. Verify your email before signing in." : "Account created successfully. You can now sign in.",
     user,
-    ...(process.env.NODE_ENV !== "production" ? { developmentVerificationToken: token } : {}),
   });
 }));
-
 app.post("/api/v1/auth/verify-email", authLimiter, asyncRoute(async (request, response) => {
   const parsed = verifySchema.safeParse(request.body);
   if (!parsed.success) return response.status(400).json({ error: "VALIDATION_ERROR" });
@@ -1170,7 +1175,33 @@ app.use((error: unknown, _request: Request, response: Response, _next: NextFunct
   response.status(500).json({ error: "INTERNAL_SERVER_ERROR", message: "Something went wrong. Please try again." });
 });
 
-const server = app.listen(port, "0.0.0.0", () => console.log(`Taskora API listening on 0.0.0.0:${port}`));
+async function bootstrapAdministrator() {
+  const email = process.env.ADMIN_BOOTSTRAP_EMAIL?.trim().toLowerCase();
+  const password = process.env.ADMIN_BOOTSTRAP_PASSWORD;
+  if (!email || !password || password.length < 12) {
+    console.warn("Admin bootstrap skipped: ADMIN_BOOTSTRAP_EMAIL and a 12+ character ADMIN_BOOTSTRAP_PASSWORD are required.");
+    return;
+  }
+  const existing = await prisma.adminUser.findUnique({ where: { email } });
+  if (existing) {
+    console.log(`Bootstrap administrator already exists: ${email}`);
+    return;
+  }
+  await prisma.adminUser.create({
+    data: {
+      email,
+      passwordHash: await bcrypt.hash(password, 12),
+      fullName: "Taskora Super Admin",
+      role: AdminRole.SUPER_ADMIN,
+      active: true,
+    },
+  });
+  console.log(`Bootstrap administrator created: ${email}`);
+}
+const server = app.listen(port, "0.0.0.0", () => {
+  void bootstrapAdministrator().catch(error => console.error("Admin bootstrap failed", error));
+  console.log(`Taskora API listening on 0.0.0.0:${port}`);
+});
 async function shutdown() {
   server.close();
   await prisma.$disconnect();
