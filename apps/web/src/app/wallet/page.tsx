@@ -87,7 +87,7 @@ export default function WalletPage() {
 
   return <main style={{ minHeight: "100vh", background: "#f7f8f5", color: "#202a24", padding: "32px 20px 64px", fontFamily: "Arial, sans-serif" }}>
     <div style={{ maxWidth: 900, margin: "0 auto" }}>
-      <a href="/" style={{ color: "#46634f", textDecoration: "none", fontWeight: 700 }}>← Taskora</a>
+      <nav aria-label="Account navigation" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 14, flexWrap: "wrap" }}><a href="/" style={{ color: "#46634f", textDecoration: "none", fontWeight: 700 }}>← Taskora home</a><div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}><a href="/my-tasks" style={{ color: "#46634f", textDecoration: "none" }}>My tasks</a><a href="/wallet" aria-current="page" style={{ color: "#20372a", fontWeight: 700, textDecoration: "none" }}>Wallet</a></div></nav>
       <header style={{ margin: "34px 0 28px" }}><p style={{ color: "#718071", fontSize: 12, fontWeight: 700, letterSpacing: 2 }}>YOUR REWARDS</p><h1 style={{ fontSize: "clamp(30px,5vw,42px)", margin: "8px 0" }}>Wallet</h1><p style={{ color: "#6b756d" }}>Your approved rewards, mobile-money recipients and withdrawal history.</p></header>
       {loading && <p>Loading your wallet…</p>}
       {error && <div role="alert" style={{ padding: 18, background: "#fff0ed", borderRadius: 14 }}>{error} <button onClick={() => void load()}>Try again</button></div>}
