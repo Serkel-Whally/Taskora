@@ -1,8 +1,10 @@
 "use client";
 
 import { type FormEvent, useState } from "react";
+import { useRouter } from "next/navigation";
 
 export default function RegisterPage() {
+  const router=useRouter();
   const [fullName,setFullName]=useState("");
   const [email,setEmail]=useState("");
   const [password,setPassword]=useState("");
@@ -13,11 +15,17 @@ export default function RegisterPage() {
   async function submit(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();setBusy(true);setError("");setMessage("");setToken("");
     try {
-      const api="";
-      const response=await fetch(`${api}/api/v1/auth/register`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({fullName,email,password})});
+      const response=await fetch("/api/v1/auth/register",{method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},body:JSON.stringify({fullName,email,password})});
       const result=await response.json();
       if(!response.ok) throw new Error(result.message ?? "Unable to create your account.");
-      setMessage(result.message);
+      if(result.sessionCreated){
+        const sessionResponse=await fetch("/api/v1/auth/me",{method:"GET",credentials:"include",cache:"no-store"});
+        if(!sessionResponse.ok) throw new Error("Your account was created, but we couldn't confirm your sign-in session. Please sign in.");
+        router.replace("/my-tasks");
+        router.refresh();
+        return;
+      }
+      setMessage(result.message ?? "Account created. Please sign in.");
       if(result.developmentVerificationToken) setToken(result.developmentVerificationToken);
     } catch(reason) { setError(reason instanceof Error?reason.message:"Unable to create your account."); }
     finally { setBusy(false); }
@@ -30,7 +38,7 @@ export default function RegisterPage() {
       <label>Email address<input type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} required /></label>
       <label>Password<input type="password" autoComplete="new-password" value={password} onChange={e=>setPassword(e.target.value)} minLength={12} maxLength={128} required /><small>Use at least 12 characters.</small></label>
       {error&&<p className="auth-error" role="alert">{error}</p>}
-      {message&&<p className="auth-success" role="status">{message}</p>}
+      {message&&<p className="auth-success" role="status">{message} <a href="/login">Sign in here</a>.</p>}
       {token&&<><p className="auth-token">Local development verification token: {token}</p><a className="auth-primary" href={`/verify-email?token=${encodeURIComponent(token)}`}>Verify email address</a></>}
       {!message&&<button disabled={busy}>{busy?"Creating account…":"Create free account"}</button>}
     </form>
