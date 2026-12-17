@@ -13,7 +13,7 @@ export default function RegisterPage() {
   async function submit(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();setBusy(true);setError("");setMessage("");setToken("");
     try {
-      const api=process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+      const api="";
       const response=await fetch(`${api}/api/v1/auth/register`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({fullName,email,password})});
       const result=await response.json();
       if(!response.ok) throw new Error(result.message ?? "Unable to create your account.");

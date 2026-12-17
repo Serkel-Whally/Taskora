@@ -10,7 +10,7 @@ export default function VerifyEmailPage() {
   useEffect(()=>{
     const token=new URLSearchParams(window.location.search).get("token");
     if(!token){setMessage("This verification link is incomplete. Please request a new one.");setError(true);return;}
-    const api=process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+    const api="";
     fetch(`${api}/api/v1/auth/verify-email`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token})})
       .then(async response=>{const result=await response.json();if(!response.ok)throw new Error(result.message??"This link is invalid or expired.");setMessage("Your email is verified. You can now sign in.");})
       .catch(reason=>{setMessage(reason instanceof Error?reason.message:"Verification failed.");setError(true);});

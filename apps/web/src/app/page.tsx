@@ -29,7 +29,7 @@ export default function Home() {
   const [claiming, setClaiming] = useState(false);
   const [claimMessage, setClaimMessage] = useState("");
   useEffect(() => {
-    const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+    const api = "";
     fetch(`${api}/api/v1/tasks`)
       .then(async response => { if (!response.ok) throw new Error("Could not load live tasks."); const result = await response.json(); setTasks((result.tasks ?? []).map((item: any) => ({ id: item.id, title: item.title, category: item.category?.name ?? "Other", description: item.summary, reward: item.rewardPesewas / 100, minutes: item.estimatedMinutes, difficulty: item.estimatedMinutes > 15 ? "Medium" : "Easy", slots: Math.max(0, item.maxParticipants - item.publishedCount), icon: "✳", tone: "lavender" }))); })
       .catch(() => setTaskError("Live opportunities are temporarily unavailable. Please try again shortly."))
@@ -47,7 +47,7 @@ export default function Home() {
 
   async function claimTask(task: Task) {
     setClaiming(true); setClaimMessage("");
-    const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+    const api = "";
     try {
       const response = await fetch(`${api}/api/v1/tasks/${task.id}/participate`, { method: "POST", credentials: "include" });
       const result = await response.json().catch(() => ({}));

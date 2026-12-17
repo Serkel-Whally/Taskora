@@ -16,7 +16,7 @@ export default function AdminHome() {
   const [adminName, setAdminName] = useState("Administrator");
   const [adminRole, setAdminRole] = useState("");
   useEffect(() => {
-    const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+    const api = "";
     fetch(`${api}/api/v1/admin/me`, { credentials: "include" })
       .then(async response => { if (!response.ok) throw new Error("Unauthenticated"); const result = await response.json(); setAdminName(result.admin.fullName); setAdminRole(result.admin.role.replaceAll("_", " ").toLowerCase()); setSessionReady(true); })
       .catch(() => router.replace("/login"));
@@ -41,7 +41,7 @@ export default function AdminHome() {
   const [topupNote, setTopupNote] = useState("");
   const [topupBusy, setTopupBusy] = useState(false);
   async function signOut() {
-    const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+    const api = "";
     await fetch(`${api}/api/v1/auth/logout`, { method: "POST", credentials: "include" }).catch(() => undefined);
     router.replace("/login");
   }
@@ -58,7 +58,7 @@ export default function AdminHome() {
 
   useEffect(() => {
     if (active !== "Submissions") return;
-    const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+    const api = "";
     setSubmissionsLoading(true);
     fetch(`${api}/api/v1/admin/submissions`, { credentials: "include" })
       .then(async response => { if (!response.ok) throw new Error("Could not load submissions. Check your administrator permissions."); const result = await response.json(); setSubmissions(result.submissions ?? []); })
@@ -70,7 +70,7 @@ export default function AdminHome() {
     const reason = decision === "REJECT" ? window.prompt("Enter a clear reason for rejecting this work:") : undefined;
     if (decision === "REJECT" && (!reason || reason.trim().length < 5)) return;
     setReviewBusy(id);
-    const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+    const api = "";
     try {
       const response = await fetch(`${api}/api/v1/admin/submissions/${id}/review`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision, ...(reason ? { reason } : {}) }) });
       const result = await response.json();
@@ -83,7 +83,7 @@ export default function AdminHome() {
 
   useEffect(() => {
     if (active !== "Wallet & payouts") return;
-    const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+    const api = "";
     setWithdrawalsLoading(true);
     Promise.all([
       fetch(`${api}/api/v1/admin/withdrawals`, { credentials: "include" }),
@@ -103,7 +103,7 @@ export default function AdminHome() {
     const amountPesewas = Math.round(Number(topupAmount) * 100);
     if (!Number.isSafeInteger(amountPesewas) || amountPesewas <= 0) { setNotice("Enter a valid top-up amount."); return; }
     setTopupBusy(true);
-    const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+    const api = "";
     try {
       const response = await fetch(`${api}/api/v1/admin/paystack-balance/topups`, {
         method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
@@ -123,7 +123,7 @@ export default function AdminHome() {
     const reason = window.prompt("Why is this withdrawal being cancelled? This returns the reserved amount to the participant's available wallet.");
     if (!reason || reason.trim().length < 5) return;
     setPayoutBusy(id);
-    const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+    const api = "";
     try {
       const response = await fetch(`${api}/api/v1/admin/withdrawals/${id}/cancel`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason: reason.trim() }) });
       const result = await response.json();
@@ -138,7 +138,7 @@ export default function AdminHome() {
     const otp = window.prompt("Enter the Paystack business transfer approval OTP:");
     if (!otp || !/^[0-9]{4,8}$/.test(otp.trim())) return;
     setPayoutBusy(id);
-    const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+    const api = "";
     try {
       const response = await fetch(`${api}/api/v1/admin/withdrawals/${id}/finalize`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ otp: otp.trim() }) });
       const result = await response.json();
@@ -152,7 +152,7 @@ export default function AdminHome() {
   async function initiatePayout(id: string) {
     if (!window.confirm("Send this withdrawal to the participant's saved mobile-money recipient through Paystack?")) return;
     setPayoutBusy(id);
-    const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+    const api = "";
     try {
       const response = await fetch(`${api}/api/v1/admin/withdrawals/${id}/initiate`, { method: "POST", credentials: "include" });
       const result = await response.json();

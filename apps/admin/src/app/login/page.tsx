@@ -14,7 +14,7 @@ export default function AdminLogin() {
     event.preventDefault();
     setBusy(true); setError("");
     try {
-      const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+      const api = "";
       const response = await fetch(`${api}/api/v1/auth/admin/login`, {
         method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password }),

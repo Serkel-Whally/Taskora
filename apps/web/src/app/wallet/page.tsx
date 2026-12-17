@@ -6,7 +6,7 @@ type WalletTransaction = { id: string; side: "CREDIT" | "DEBIT"; amountPesewas: 
 type WalletData = { currency: string; availablePesewas: string; pendingPesewas: string; transactions: WalletTransaction[] };
 type Recipient = { id: string; recipientName: string; maskedPhone: string; telco: string; };
 type Withdrawal = { id: string; amountPesewas: string; status: string; providerStatus?: string | null; failureReason?: string | null; requestedAt: string; recipient?: { recipientName: string; maskedPhone: string; telco: string } | null };
-const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+const api = "";
 const money = (value: string) => new Intl.NumberFormat("en-GH", { style: "currency", currency: "GHS" }).format(Number(value) / 100);
 const panel: React.CSSProperties = { background: "white", border: "1px solid #e8ece6", borderRadius: 18, padding: 22, marginBottom: 20 };
 const field: React.CSSProperties = { width: "100%", padding: "12px 13px", border: "1px solid #dce3da", borderRadius: 10, font: "inherit", background: "#fff", color: "#202a24" };

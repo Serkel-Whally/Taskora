@@ -8,7 +8,7 @@ type MyTask = {
   submission: { id: string; status: string; submittedAt: string | null; reviewedAt: string | null; rejectionReason: string | null } | null;
 };
 
-const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+const api = "";
 const money = (pesewas: number) => new Intl.NumberFormat("en-GH", { style: "currency", currency: "GHS" }).format(pesewas / 100);
 
 export default function MyTasksPage() {
