@@ -75,6 +75,7 @@ export default function Home() {
   ), [category, query]);
 
   async function claimTask(task: Task) {
+    if (task.id.startsWith("demo-")) { setClaimMessage("This is a sample opportunity for preview only. It is not a live task and cannot be claimed."); return; }
     setClaiming(true); setClaimMessage("");
     const api = "";
     try {
