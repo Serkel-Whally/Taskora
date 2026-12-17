@@ -228,8 +228,10 @@ app.post("/api/v1/auth/register", authLimiter, asyncRoute(async (request, respon
       return response.status(502).json({ error: "VERIFICATION_EMAIL_FAILED", message: "We could not send your verification email. Please try again." });
     }
   }
+  if (!emailVerificationRequired) await createSession(response, { userId: user.id });
   response.status(201).json({
-    message: emailVerificationRequired ? "Account created. Verify your email before signing in." : "Account created successfully. You can now sign in.",
+    message: emailVerificationRequired ? "Account created. Verify your email before signing in." : "Account created successfully. You are now signed in.",
+    sessionCreated: !emailVerificationRequired,
     user,
   });
 }));
