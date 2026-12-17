@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { mockTasks } from "@/lib/mock-data";
 
 type Task = {
   id: string;
@@ -26,14 +27,42 @@ export default function Home() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loadingTasks, setLoadingTasks] = useState(true);
   const [taskError, setTaskError] = useState("");
+  const [usingDemoData, setUsingDemoData] = useState(false);
   const [claiming, setClaiming] = useState(false);
   const [claimMessage, setClaimMessage] = useState("");
   useEffect(() => {
-    const api = "";
-    fetch(`${api}/api/v1/tasks`)
-      .then(async response => { if (!response.ok) throw new Error("Could not load live tasks."); const result = await response.json(); setTasks((result.tasks ?? []).map((item: any) => ({ id: item.id, title: item.title, category: item.category?.name ?? "Other", description: item.summary, reward: item.rewardPesewas / 100, minutes: item.estimatedMinutes, difficulty: item.estimatedMinutes > 15 ? "Medium" : "Easy", slots: Math.max(0, item.maxParticipants - item.publishedCount), icon: "✳", tone: "lavender" }))); })
-      .catch(() => setTaskError("Live opportunities are temporarily unavailable. Please try again shortly."))
-      .finally(() => setLoadingTasks(false));
+    let active = true;
+    fetch("/api/v1/tasks", { cache: "no-store" })
+      .then(async response => {
+        if (!response.ok) throw new Error("Could not load live tasks.");
+        const result = await response.json();
+        const liveTasks = (result.tasks ?? []).map((item: any) => ({
+          id: item.id,
+          title: item.title,
+          category: item.category?.name ?? "Other",
+          description: item.summary,
+          reward: item.rewardPesewas / 100,
+          minutes: item.estimatedMinutes,
+          difficulty: item.estimatedMinutes > 15 ? "Medium" : "Easy",
+          slots: Math.max(0, item.maxParticipants - item.publishedCount),
+          icon: "✳",
+          tone: "lavender"
+        }));
+        if (!active) return;
+        if (liveTasks.length) {
+          setTasks(liveTasks);
+        } else {
+          setTasks(mockTasks);
+          setUsingDemoData(true);
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setTasks(mockTasks);
+        setUsingDemoData(true);
+      })
+      .finally(() => { if (active) setLoadingTasks(false); });
+    return () => { active = false; };
   }, []);
   const [category, setCategory] = useState("All tasks");
   const [query, setQuery] = useState("");
@@ -99,7 +128,7 @@ export default function Home() {
 
       <section className="tasks-section" id="explore">
         <div className="section-heading"><div><div className="eyebrow">FIND YOUR NEXT TASK</div><h2>Small tasks. <span>Real rewards.</span></h2><p>Choose something that fits your time, interests, and skills.</p></div><a className="view-all" href="#explore">Browse opportunities <span>↗</span></a></div>
-        <div className="task-toolbar"><div className="category-list" role="group" aria-label="Filter tasks by category">{categories.map(item => <button key={item} onClick={() => setCategory(item)} className={category === item ? "category-chip selected" : "category-chip"}>{item}</button>)}</div><label className="search-box"><span>⌕</span><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search tasks..." aria-label="Search tasks" /><kbd>/</kbd></label></div>
+        {usingDemoData && <p role="status" className="demo-note" style={{ margin: "18px 0 0", padding: "12px 14px", borderRadius: 10, background: "#fff7e8", color: "#805b20", lineHeight: 1.5 }}>Preview mode: these are sample tasks and rewards to help you explore Taskora. They are not live opportunities, cannot be claimed, and do not represent real earnings.</p>}\n        <div className="task-toolbar"><div className="category-list" role="group" aria-label="Filter tasks by category">{categories.map(item => <button key={item} onClick={() => setCategory(item)} className={category === item ? "category-chip selected" : "category-chip"}>{item}</button>)}</div><label className="search-box"><span>⌕</span><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search tasks..." aria-label="Search tasks" /><kbd>/</kbd></label></div>
         <div className="task-grid">
           {loadingTasks && <div className="empty-state"><p>Loading available opportunities…</p></div>}
         {!loadingTasks && taskError && <div className="empty-state"><h3>Tasks unavailable</h3><p>{taskError}</p></div>}
@@ -112,7 +141,7 @@ export default function Home() {
           </article>)}
         </div>
         {filtered.length === 0 && <div className="empty-state"><span>⌕</span><h3>No tasks found</h3><p>Try another search or choose a different category.</p><button className="text-link" onClick={() => { setCategory("All tasks"); setQuery(""); }}>Clear filters ↗</button></div>}
-        {!loadingTasks && !taskError && <p className="demo-note">Live Taskora opportunities. Rewards are subject to review and approval after you submit your work.</p>}
+        {!loadingTasks && !taskError && !usingDemoData && <p className="demo-note">Live Taskora opportunities. Rewards are subject to review and approval after you submit your work.</p>}
       </section>
 
       <section className="how-section" id="how-it-works"><div className="how-intro"><div className="eyebrow">THREE STEPS. THAT'S IT.</div><h2>Good things happen<br />when you <span>get involved.</span></h2><p>No complicated process. Just find a task, do your thing, and get rewarded when your work is approved.</p></div><div className="steps"><div className="step"><span className="step-number">01</span><div><h3>Find your fit</h3><p>Explore tasks with clear instructions, time estimates, and rewards before you begin.</p></div><span className="step-icon">⌕</span></div><div className="step"><span className="step-number">02</span><div><h3>Do the work</h3><p>Complete the task honestly and submit your response for our team to review.</p></div><span className="step-icon">✳</span></div><div className="step"><span className="step-number">03</span><div><h3>Get rewarded</h3><p>Once approved, your reward is added to your Taskora balance.</p></div><span className="step-icon">↗</span></div></div></section>
